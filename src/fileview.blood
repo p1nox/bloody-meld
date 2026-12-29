@@ -378,14 +378,12 @@ priv fn code<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Pale
         if h > 0.0 { bar(mut v, 0.0, y + h - thick / 2.0, w, thick, edge) }
     }
     if f.margin > 0 { bar(mut v, x0 + f.margin.to_f32() * cell_w, 0.0, 1.0, f.page, p.dim.with_alpha(0.35)) }
-    let marks: Vec<u64> = if i == 0 { [0] } else if i == 1 { [1, 2] } else { [3] }
+    let marks = f.marks(i, first, last)
     let (from, to) = f.selection(i)
     for s in shown {
         let l = s.line
         if f.look.current_line && i == f.focus && l == pane.caret.line { bar(mut v, 0.0, s.y, w, lh * s.starts.len().to_f32(), p.caret_line) }
-        for list in marks {
-            if list >= f.marks.len() { continue }
-            let all = f.marks[list].view_of()
+        for all in marks {
             let k = first_mark(all, l)
             while k < all.len() && all[k].line == l {
                 mark(mut v, f, lines[l], s, all[k].from, all[k].to, x0, cell_w, p.inline)

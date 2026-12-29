@@ -2,11 +2,14 @@
 /// a comment, on to the next.
 namespace meld.highlight
 
-/// A copy of the lexer is kept every this many lines, so drawing can start close to the screen.
+/// A copy of the lexer is kept at least every this many lines, so drawing can start close to the screen.
 const STEP: u64 = 64
 
-/// The lexers of one pane, one for every `STEP` lines. Empty when there is nothing to colour.
-pub struct Marks { at: Vec<syntax.Lexer> = [] }
+@derive(Copy)
+struct Mark { line: u64, lexer: syntax.Lexer }
+
+/// The lexers of one pane, in the order of their lines. Empty when there is nothing to colour.
+pub struct Marks { at: Vec<Mark> = [] }
 
 /// The lexer's name for the language of a file, from its name or its first line.
 pub fn language(path: str, first: str) -> str {
@@ -34,23 +37,45 @@ pub fn language(path: str, first: str) -> str {
 
 pub fn Marks.new(language: str, lines: Vec<str>) -> Marks {
     let m = Marks {}
-    if language.is_empty() { return m }
-    let lexer = syntax.start(language)
+    if language is "" | "plain" || lines.is_empty() { return m }
+    m.at.push(Mark { line: 0, lexer: syntax.start(language) })
+    m.go_on(lines, [])
+    m
+}
+
+/// Reads on from the last mark, until the end or until all is as it was at one of `later`.
+priv fn Marks.go_on(mut m: Marks, lines: Vec<str>, later: [Mark]) {
+    let Mark { line, lexer } = m.at[m.at.len() - 1]
     let out: Vec<syntax.Span> = []
-    for i in 0..lines.len() {
-        if i % STEP == 0 { m.at.push(lexer) }
+    let k: u64 = 0
+    for i in line..lines.len() {
+        while k < later.len() && later[k].line < i { k += 1 }
+        if k < later.len() && later[k].line == i && later[k].lexer == lexer {
+            for l in later[k..later.len()] { m.at.push(l) }
+            return
+        }
+        if i >= m.at[m.at.len() - 1].line + STEP { m.at.push(Mark { line: i, lexer }) }
         out.clear()
         syntax.lex_line(mut lexer, lines[i], mut out)
     }
-    m
+}
+
+/// Follows an edit: `gone` lines at `at` became `new` lines, and `lines` is the text after it.
+pub fn Marks.touch(mut m: Marks, lines: Vec<str>, at: u64, gone: u64, new: u64) {
+    if m.at.is_empty() { return }
+    let later = [Mark { line: k.line - gone + new, lexer: k.lexer } for k in m.at if k.line >= at + gone && k.line > at]
+    m.at.retain { k => k.line <= at }
+    m.go_on(lines, later)
 }
 
 /// The coloured parts of lines `first..last`, one list a line.
 pub fn Marks.spans(m: Marks, lines: Vec<str>, first: u64, last: u64) -> Vec<Vec<syntax.Span>> {
+    if m.at.is_empty() { return [[] for _ in first..last] }
+    let k = m.at.len() - 1
+    while m.at[k].line > first { k -= 1 }
     let all: Vec<Vec<syntax.Span>> = []
-    if first / STEP >= m.at.len() { return [[] for _ in first..last] }
-    let lexer = m.at[first / STEP]
-    for i in first / STEP * STEP..std.num.min<u64>(last, lines.len()) {
+    let lexer = m.at[k].lexer
+    for i in m.at[k].line..std.num.min<u64>(last, lines.len()) {
         let out: Vec<syntax.Span> = []
         syntax.lex_line(mut lexer, lines[i], mut out)
         if i >= first { all.push(move out) }
@@ -73,4 +98,24 @@ test "a comment that starts far above still colours the lines on screen" {
     let differs = false
     for k in s[1] { if k.start > 8 && !(k.tone is .Comment) { differs = true } }
     assert differs
+}
+
+test "colours after edits are those of reading the text anew" {
+    let r = std.rand.seeded(7)
+    let bits = ["/* open", "close */", "let x = 1;", "\"text\"", "// note", ""]
+    let lines: Vec<str> = []
+    for _ in 0..400u64 { lines.push(bits[r.below(6)].clone()) }
+    let m = Marks.new("c", lines)
+    for _ in 0..300u64 {
+        let at = r.below(lines.len())
+        let gone = r.below(std.num.min<u64>(lines.len() - at, if r.below(9) == 0 { 90 } else { 3 }) + 1)
+        let new: Vec<str> = []
+        for _ in 0..r.below(if r.below(9) == 0 { 150 } else { 4 }) + 1 { new.push(bits[r.below(6)].clone()) }
+        let _ = meld.buffer.splice(mut lines, at, gone, new)
+        m.touch(lines, at, gone, new.len())
+        assert m.spans(lines, 0, lines.len()) == Marks.new("c", lines).spans(lines, 0, lines.len())
+        let near = r.below(lines.len())
+        assert m.spans(lines, near, near + 1) == Marks.new("c", lines).spans(lines, near, near + 1)
+        for k in 1..m.at.len() { assert m.at[k].line > m.at[k - 1].line }
+    }
 }

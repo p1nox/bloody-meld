@@ -299,3 +299,43 @@ test "patches keep the line endings of each file" {
     let p = f.patch(0, 1)
     assert p.contains("\n one\r\n-two\r\n+2\r\n")
 }
+
+test "a large file after many edits and undos is as if it was just opened" {
+    let r = std.rand.seeded(11)
+    let a: Vec<str> = ["line $i with a few words" for i in 0..4000u64]
+    let b: Vec<str> = [if i % 9 == 0 { "other $i" } else { "line $i with a few words" } for i in 0..4000u64]
+    let f = FileDiff.new([Pane { text: meld.buffer.Text { lines: move a } }, Pane { text: meld.buffer.Text { lines: move b } }])
+    f.look.wrap = .Word
+    f.cols = 12
+    f.start()
+    for _ in 0..60u64 {
+        let pane = r.below(2)
+        f.focus = pane
+        let line = r.below(f.panes[pane].text.lines.len() - 3)
+        f.place(pane, meld.buffer.Pos { line, col: 0 }, false)
+        match r.below(4) {
+            0 => f.insert("new words here\nand more of them\n")
+            1 => {
+                f.place(pane, meld.buffer.Pos { line: line + 2, col: 0 }, true)
+                f.erase(.Char, false)
+            }
+            2 => f.insert("x")
+            _ => f.step_history(true)
+        }
+        let new = FileDiff.new([Pane { text: meld.buffer.Text { lines: f.panes[0].text.lines.clone() } }, Pane { text: meld.buffer.Text { lines: f.panes[1].text.lines.clone() } }])
+        new.look.wrap = .Word
+        new.cols = 12
+        new.start()
+        for i in 0..2u64 { assert f.panes[i].tops == new.panes[i].tops }
+        // Every line outside the changes is the same on both sides.
+        let (x, y): (u64, u64) = (0, 0)
+        for c in f.changes {
+            let .Some(l) = c.range(0) else { continue }
+            let .Some(m) = c.range(1) else { continue }
+            assert f.panes[0].text.lines[x..l.0] == f.panes[1].text.lines[y..m.0]
+            x = l.1
+            y = m.1
+        }
+        assert f.panes[0].text.lines[x..f.panes[0].text.lines.len()] == f.panes[1].text.lines[y..f.panes[1].text.lines.len()]
+    }
+}

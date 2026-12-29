@@ -112,3 +112,32 @@ priv fn pull(chunks: [Chunk], into: [str], from: [str]) -> Vec<str> {
     for s in into[last..into.len()] { out.push(s.clone()) }
     out
 }
+
+test "comparing again only around an edit still leads from one text to the other" {
+    let r = std.rand.seeded(3)
+    let words = ["a", "b", "c", "{", "}", ""]
+    for round in 0..40u64 {
+        let texts: Vec<Vec<str>> = []
+        for _ in 0..3u64 {
+            let one: Vec<str> = []
+            for i in 0..60u64 { one.push(if r.below(3) == 0 { words[r.below(6)].clone() } else { "line $i" }) }
+            texts.push(move one)
+        }
+        let old = pairs(texts[0], texts[1], texts[2], true, [], diff.Options {}, [], .None)
+        for _ in 0..60u64 {
+            let pane = r.below(3)
+            let at = r.below(texts[pane].len())
+            let gone = r.below(std.num.min<u64>(texts[pane].len() - at, 4) + 1)
+            let new: Vec<str> = []
+            for _ in 0..r.below(4) + 1 { new.push(if r.below(2) == 0 { words[r.below(6)].clone() } else { "line ${r.below(60)}" }) }
+            let _ = meld.buffer.splice(mut texts[pane], at, gone, new)
+            let t = Touch { pane, at, gone, new: new.len() }
+            for side in 0..2u64 { if pane == 1 || pane == side * 2 { old[side] = again(old[side], texts[1], texts[side * 2], pane == 1, t, diff.Options {}) } }
+            for side in 0..2u64 {
+                assert pull(old[side], texts[1], texts[side * 2]) == texts[side * 2]
+                // In order, with a line that is the same between any two.
+                for k in 1..old[side].len() { assert old[side][k].a0 > old[side][k - 1].a1 && old[side][k].b0 > old[side][k - 1].b1 }
+            }
+        }
+    }
+}

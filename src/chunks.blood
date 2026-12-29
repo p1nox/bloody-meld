@@ -92,15 +92,61 @@ priv fn piece(a: [str], b: [str], opts: diff.Options) -> Vec<Chunk> {
     out
 }
 
-/// Compares pane 1 (`mid`) with pane 0 and, in a three-way comparison, with pane 2. `sync` holds
-/// lines that must line up, as one line for each pane, in order.
-pub fn compare(left: [str], mid: [str], right: [str], three: bool, sync: [[u64; 3]], opts: diff.Options) -> Vec<Change> {
-    let l = pair(mid, left, [(s[1], s[0]) for s in sync], opts)
+/// `gone` lines at `at` in one pane were replaced by `new` lines.
+@derive(Copy, Eq, Show)
+pub struct Touch { pub pane: u64, pub at: u64, pub gone: u64, pub new: u64 }
+
+/// Moves a chunk below a touch along with it.
+priv fn shift(c: Chunk, on_a: bool, t: Touch) -> Chunk {
+    if on_a { Chunk { a0: c.a0 + t.new - t.gone, a1: c.a1 + t.new - t.gone, ..c } } else { Chunk { b0: c.b0 + t.new - t.gone, b1: c.b1 + t.new - t.gone, ..c } }
+}
+
+/// The chunks between `a` and `b` after a touch to one of them: only what is around it, up to and with
+/// the chunks next to it, is compared again. As in Meld, it can come out a little differently than
+/// comparing everything would.
+priv fn again(old: [Chunk], a: [str], b: [str], on_a: bool, t: Touch, opts: diff.Options) -> Vec<Chunk> {
+    // The first chunk that ends at or after the touch, and the first one that starts after it.
+    let lo: u64 = 0
+    while lo < old.len() && (if on_a { old[lo].a1 } else { old[lo].b1 }) < t.at { lo += 1 }
+    let hi = lo
+    while hi < old.len() && (if on_a { old[hi].a0 } else { old[hi].b0 }) <= t.at + t.gone { hi += 1 }
+    if lo > 0 { lo -= 1 }
+    if hi < old.len() { hi += 1 }
+    let (a0, b0): (u64, u64) = if lo == 0 { (0, 0) } else { (old[lo].a0, old[lo].b0) }
+    let (a1, b1) = if hi == old.len() { (a.len(), b.len()) } else { let c = shift(old[hi - 1], on_a, t); (c.a1, c.b1) }
+    let out = old[0..lo].to_vec()
+    for c in piece(a[a0..a1], b[b0..b1], opts) { out.push(Chunk { tag: c.tag, a0: c.a0 + a0, a1: c.a1 + a0, b0: c.b0 + b0, b1: c.b1 + b0 }) }
+    for c in old[hi..old.len()] { out.push(shift(c, on_a, t)) }
+    out
+}
+
+/// Below this many lines everything is compared after each edit, which takes a few milliseconds.
+priv const FEW: u64 = 5000
+
+/// What pane 1 (`mid`) has different from pane 0 and, in a three-way comparison, from pane 2. `sync`
+/// holds lines that must line up, as one line for each pane, in order. After a single `touch`, `old`
+/// is what this returned before it.
+pub fn pairs(left: [str], mid: [str], right: [str], three: bool, sync: [[u64; 3]], opts: diff.Options, old: [Vec<Chunk>], touch: Option<Touch>) -> Vec<Vec<Chunk>> {
+    let out: Vec<Vec<Chunk>> = []
+    for side in 0..(if three { 2u64 } else { 1 }) {
+        let other = if side == 0 { left } else { right }
+        out.push(match touch {
+            .Some(t) if side < old.len() && sync.len() == 0 && mid.len() + other.len() > FEW => {
+                if t.pane == 1 || t.pane == side * 2 { again(old[side], mid, other, t.pane == 1, t, opts) } else { old[side].clone() }
+            }
+            _ => pair(mid, other, [(s[1], s[side * 2]) for s in sync], opts)
+        })
+    }
+    out
+}
+
+/// The steps of a comparison, from its `pairs`.
+pub fn changes(pairs: [Vec<Chunk>], left: [str], mid: [str], right: [str], opts: diff.Options) -> Vec<Change> {
     let all: Vec<Change> = []
-    if three {
-        all = merge(l, pair(mid, right, [(s[1], s[2]) for s in sync], opts), left, right, opts)
+    if pairs.len() == 2 {
+        all = merge(pairs[0], pairs[1], left, right, opts)
     } else {
-        for c in l { all.push(Change { left: .Some(c) }) }
+        for c in pairs[0] { all.push(Change { left: .Some(c) }) }
     }
     if !opts.ignore_blank { return all }
     let out: Vec<Change> = []
@@ -112,6 +158,10 @@ pub fn compare(left: [str], mid: [str], right: [str], three: bool, sync: [[u64; 
         if kept.left is .Some(_) || kept.right is .Some(_) { out.push(kept) }
     }
     out
+}
+
+pub fn compare(left: [str], mid: [str], right: [str], three: bool, sync: [[u64; 3]], opts: diff.Options) -> Vec<Change> {
+    changes(pairs(left, mid, right, three, sync, opts, [], .None), left, mid, right, opts)
 }
 
 priv fn trim_blank(lines: [str], from: u64, to: u64) -> (u64, u64) {
@@ -298,9 +348,12 @@ priv fn spans(lines: [str], marks: [(u64, u64)]) -> Vec<Span> {
 
 /// The characters that differ between two versions of a chunk, one list per side.
 pub fn inline(a: [str], b: [str]) -> (Vec<Span>, Vec<Span>) {
+    let size: u64 = 0
+    for l in a { size += l.len() * 2 }
+    for l in b { size += l.len() * 2 }
+    if size > INLINE_LIMIT { return ([], []) }
     let x = spelled(a)
     let y = spelled(b)
-    if x.len() + y.len() > INLINE_LIMIT { return ([], []) }
     let edits = diff.compare(x, y, diff.Options {}, 0).edits
     let ma: Vec<(u64, u64)> = []
     let mb: Vec<(u64, u64)> = []

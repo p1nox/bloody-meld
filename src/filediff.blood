@@ -65,9 +65,9 @@ pub enum Move { Char, Word, LineEdge, Line, Page, FileEdge }
 pub struct FileDiff {
     pub panes: Vec<Pane> = []
     pub changes: Vec<meld.chunks.Change> = []
-    /// The differing characters inside replaced lines: left pane, middle against left, middle
-    /// against right, right pane.
-    pub marks: Vec<Vec<meld.chunks.Span>> = []
+    /// What `changes` was made from, and the edits since.
+    pairs: Vec<Vec<meld.chunks.Chunk>> = []
+    touches: Vec<meld.chunks.Touch> = []
     pub options: diff.Options = diff.Options {}
     pub focus: u64 = 0
     pub hscroll: f32 = 0.0
@@ -408,9 +408,12 @@ pub fn FileDiff.modified(f: FileDiff) -> bool {
 
 // ---- Comparing ----
 
-// shortcut: compares the whole files after every edit, move to a windowed re-diff if typing lags in huge files
+/// Finds the changes. After a single edit only the lines around it are compared.
+// shortcut: with text filters or sync points everything is compared, follow the edit there too if that gets slow
 pub fn FileDiff.compare(mut f: FileDiff) {
-    f.prepare()
+    let touches = std.mem.take(mut f.touches)
+    let touch: Option<meld.chunks.Touch> = if touches.len() == 1 { .Some(touches[0]) } else { .None }
+    f.prepare(touch)
     if f.panes.len() < 2 { return }
     let three = f.panes.len() == 3
     let none: Vec<str> = []
@@ -422,27 +425,38 @@ pub fn FileDiff.compare(mut f: FileDiff) {
         texts.push(move kept)
         f.panes[i].dim = move dim
     }
-    f.changes = if texts.is_empty() {
+    if texts.is_empty() {
         let right = if three { f.panes[2].text.lines.view_of() } else { none.view_of() }
-        meld.chunks.compare(f.panes[0].text.lines, f.panes[1].text.lines, right, three, f.sync, f.options)
+        let pairs = meld.chunks.pairs(f.panes[0].text.lines, f.panes[1].text.lines, right, three, f.sync, f.options, f.pairs, touch)
+        f.changes = meld.chunks.changes(pairs, f.panes[0].text.lines, f.panes[1].text.lines, right, f.options)
+        f.pairs = move pairs
     } else {
-        meld.chunks.compare(texts[0], texts[1], if three { texts[2].view_of() } else { none.view_of() }, three, f.sync, f.options)
+        f.changes = meld.chunks.compare(texts[0], texts[1], if three { texts[2].view_of() } else { none.view_of() }, three, f.sync, f.options)
+        f.pairs = []
     }
-    let marks: Vec<Vec<meld.chunks.Span>> = [[], [], [], []]
-    for c in f.changes {
-        for side in 0..2u64 {
-            let .Some(k) = (if side == 0 { c.left } else { c.right }) else { continue }
-            if k.a0 == k.a1 || k.b0 == k.b1 { continue }
-            let (mid, other) = meld.chunks.inline(f.panes[1].text.lines[k.a0..k.a1], f.panes[side * 2].text.lines[k.b0..k.b1])
-            for m in mid { marks[1 + side].push(meld.chunks.Span { line: m.line + k.a0, ..m }) }
-            for m in other { marks[side * 3].push(meld.chunks.Span { line: m.line + k.b0, ..m }) }
-        }
-    }
-    f.marks = move marks
 }
 
-/// Works out the colours and the wrapped rows of every pane that changed.
-pub fn FileDiff.prepare(mut f: FileDiff) {
+/// The characters that differ inside the changed lines of a pane, for the lines `first..last`: one
+/// list for each neighbour.
+pub fn FileDiff.marks(f: FileDiff, pane: u64, first: u64, last: u64) -> Vec<Vec<meld.chunks.Span>> {
+    let all: Vec<Vec<meld.chunks.Span>> = []
+    for side in 0..2u64 {
+        let out: Vec<meld.chunks.Span> = []
+        if pane == 1 || pane == side * 2 { for c in f.changes {
+            let .Some(k) = (if side == 0 { c.left } else { c.right }) else { continue }
+            let (lo, hi) = if pane == 1 { (k.a0, k.a1) } else { (k.b0, k.b1) }
+            if hi <= first || lo >= last || k.a0 == k.a1 || k.b0 == k.b1 { continue }
+            let (mid, other) = meld.chunks.inline(f.panes[1].text.lines[k.a0..k.a1], f.panes[side * 2].text.lines[k.b0..k.b1])
+            for m in (if pane == 1 { mid } else { other }) { out.push(meld.chunks.Span { line: m.line + lo, ..m }) }
+        } }
+        all.push(move out)
+    }
+    all
+}
+
+/// Works out the colours and the wrapped rows of every pane that changed: only around `touch` if that
+/// is all that did.
+priv fn FileDiff.prepare(mut f: FileDiff, touch: Option<meld.chunks.Touch>) {
     if f.language.is_empty() && f.look.syntax {
         for p in f.panes {
             // A label from Git reads "path (last commit)".
@@ -456,17 +470,30 @@ pub fn FileDiff.prepare(mut f: FileDiff) {
     }
     for i in 0..f.panes.len() {
         if f.panes[i].ready == .Some(f.panes[i].rev) { continue }
-        let colors = meld.highlight.Marks.new(if f.look.syntax { f.language } else { "" }, f.panes[i].text.lines)
-        f.panes[i].colors = move colors
-        f.panes[i].tops.clear()
-        if !(f.look.wrap is .Off) {
-            let row: u64 = 0
-            let tops: Vec<u64> = []
-            for l in f.panes[i].text.lines {
+        let near: Option<meld.chunks.Touch> = if touch is .Some(t) && t.pane == i && f.panes[i].ready is .Some(_) { .Some(t) } else { .None }
+        if near is .Some(t) {
+            let colors = std.mem.replace(mut f.panes[i].colors, meld.highlight.Marks {})
+            colors.touch(f.panes[i].text.lines, t.at, t.gone, t.new)
+            f.panes[i].colors = move colors
+        } else {
+            let colors = meld.highlight.Marks.new(if f.look.syntax { f.language } else { "" }, f.panes[i].text.lines)
+            f.panes[i].colors = move colors
+        }
+        if f.look.wrap is .Off { f.panes[i].tops.clear() } else {
+            let old = std.mem.take(mut f.panes[i].tops)
+            let (at, gone, new): (u64, u64, u64) = if near is .Some(t) { (t.at, t.gone, t.new) } else { (0, old.len(), f.panes[i].text.lines.len()) }
+            let tops: Vec<u64> = if near is .Some(_) { old.slice(0, at) } else { [] }
+            let row = if near is .Some(_) { old[at] } else { 0 }
+            for l in f.panes[i].text.lines[at..at + new] {
                 tops.push(row)
                 row += f.breaks(l).len()
             }
-            tops.push(row)
+            if near is .Some(_) {
+                let was = old[at + gone]
+                for r in old[at + gone..old.len()] { tops.push(r - was + row) }
+            } else {
+                tops.push(row)
+            }
             f.panes[i].tops = move tops
         }
         f.panes[i].ready = .Some(f.panes[i].rev)
@@ -476,7 +503,7 @@ pub fn FileDiff.prepare(mut f: FileDiff) {
 /// Forgets colours and rows, after a change to how things look.
 pub fn FileDiff.relook(mut f: FileDiff) {
     for p in mut f.panes { p.ready = .None }
-    f.prepare()
+    f.prepare(.None)
 }
 
 /// Where each row of a line starts, in bytes. One row without wrapping.
@@ -624,7 +651,15 @@ priv fn FileDiff.refuses(mut f: FileDiff, pane: u64) -> bool {
     true
 }
 
-/// Replaces `count` lines at `at` in `pane`. Every change to a pane's text goes through here.
+/// Puts lines in place of others, and returns those. Every change to a pane's text goes through here.
+priv fn FileDiff.splice(mut f: FileDiff, pane: u64, at: u64, gone: u64, with: Vec<str>) -> Vec<str> {
+    f.touches.push(meld.chunks.Touch { pane, at, gone, new: with.len() })
+    let old = meld.buffer.splice(mut f.panes[pane].text.lines, at, gone, with)
+    f.shift_sync(pane, at, gone, with.len())
+    old
+}
+
+/// Replaces `count` lines at `at` in `pane`, as something that can be undone.
 priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with: Vec<str>,
     caret: meld.buffer.Pos, group: u64, typing: bool) {
     if f.refuses(pane) { return }
@@ -633,9 +668,8 @@ priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with
     let before = f.panes[pane].caret
     let rev = f.panes[pane].rev
     f.revs += 1
-    let old = meld.buffer.splice(mut f.panes[pane].text.lines, at, count, with)
+    let old = f.splice(pane, at, count, with)
     f.panes[pane].rev = f.revs
-    f.shift_sync(pane, at, count, with.len())
     f.panes[pane].caret = meld.buffer.clamp(f.panes[pane].text.lines, caret)
     f.panes[pane].anchor = f.panes[pane].caret
     f.panes[pane].goal = .None
@@ -677,13 +711,11 @@ pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
         }
         group = .Some(e.group)
         if back {
-            let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.new.len(), e.old)
-            f.shift_sync(e.pane, e.at, e.new.len(), e.old.len())
+            let _ = f.splice(e.pane, e.at, e.new.len(), e.old)
             f.panes[e.pane].rev = e.rev_before
             f.panes[e.pane].caret = e.caret_before
         } else {
-            let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.old.len(), e.new)
-            f.shift_sync(e.pane, e.at, e.old.len(), e.new.len())
+            let _ = f.splice(e.pane, e.at, e.old.len(), e.new)
             f.panes[e.pane].rev = e.rev_after
             f.panes[e.pane].caret = e.caret_after
         }
