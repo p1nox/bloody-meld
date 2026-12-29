@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>Bloody Meld — Linkmap</title>
+  <rect width="128" height="128" rx="28" fill="#0e0e0e"/>
+  <clipPath id="panes"><path d="M0 0H57V128H0ZM71 0H128V128H71Z"/></clipPath>
+  <clipPath id="drop"><path d="M60.07 11.61A4.56 4.56 0 0 1 67.93 11.61L95.04 57.77A36 36 0 1 1 32.96 57.77Z"/></clipPath>
+  <path fill="#dc1f3a" clip-path="url(#panes)" d="M60.07 11.61A4.56 4.56 0 0 1 67.93 11.61L95.04 57.77A36 36 0 1 1 32.96 57.77Z"/>
+  <path fill="#ffc9bf" clip-path="url(#drop)" d="M0 76H57C66 76 62 58 71 58H128V72H71C62 72 66 94 57 94H0Z"/>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>Bloody Meld — Confluence</title>
+  <defs>
+    <linearGradient id="red" x2="0.35" y2="1">
+      <stop stop-color="#ff5845"/>
+      <stop offset="1" stop-color="#ce0036"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0.7" y1="1" x2="0.2" y2="0">
+      <stop stop-color="#43caff"/>
+      <stop offset="1" stop-color="#2351cc"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#red)" d="M10 16 Q8 7 17 9 L70 22
+    C91 27 100 50 88 69 C81 80 69 84 61 81
+    C74 74 80 55 69 43 C55 28 22 40 24 77Z"/>
+  <path fill="url(#blue)" d="M118 112 Q120 121 111 119 L58 106
+    C37 101 28 78 40 59 C47 48 59 44 67 47
+    C54 54 48 73 59 85 C73 100 106 88 104 51Z"/>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>Bloody Meld — Merge commit</title>
+  <defs>
+    <linearGradient id="ours" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="56"><stop stop-color="#3584e4"/><stop offset="1" stop-color="#dc1f3a"/></linearGradient>
+    <linearGradient id="theirs" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="56"><stop stop-color="#ff9632"/><stop offset="1" stop-color="#dc1f3a"/></linearGradient>
+  </defs>
+  <g fill="none" stroke-width="19" stroke-linecap="round">
+    <path stroke="url(#ours)" d="M27 15V27C27 52 64 46 64 78"/>
+    <path stroke="url(#theirs)" d="M101 15V27C101 52 64 46 64 78"/>
+  </g>
+  <path fill="#dc1f3a" d="M61.27 52.28A3.16 3.16 0 0 1 66.73 52.28L85.56 84.34A25 25 0 1 1 42.44 84.34Z"/>
+</svg>
