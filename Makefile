@@ -12,6 +12,7 @@ check:
 install: bloody-meld
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 bloody-meld "$(DESTDIR)$(PREFIX)/bin/bloody-meld"
+	ln -sf bloody-meld "$(DESTDIR)$(PREFIX)/bin/bmeld"
 ifeq ($(shell uname),Linux)
 	install -d "$(DESTDIR)$(PREFIX)/share/applications"
 	install -m 644 packaging/bloody-meld.desktop "$(DESTDIR)$(PREFIX)/share/applications/bloody-meld.desktop"

@@ -62,6 +62,8 @@ bloody-meld --newtab                       # an empty window
 bloody-meld --help                         # everything else
 ```
 
+`make install` also adds `bmeld`, a shorter name for the same command: `bmeld old.txt new.txt`.
+
 To try a merge without risking your own work, run `bloody-meld playground`. It makes a sample repository
 full of conflicts; the [guide](docs/playground.md) says what to expect.
 
