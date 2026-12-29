@@ -1,0 +1,96 @@
+/// Bloody Meld: a visual diff and merge tool.
+namespace meld
+
+priv fn dark_mode() -> bool needs { std.sys.Process } {
+    let mac = std.os.target() is .MacOs
+    let cmd = std.sys.command(if mac { "/usr/bin/defaults" } else { "gsettings" })
+    let args: Vec<str> = if mac { ["read", "-g", "AppleInterfaceStyle"] } else { ["get", "org.gnome.desktop.interface", "color-scheme"] }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    std.text.ascii_lower_str(out.stdout).contains("dark")
+}
+
+priv fn shell(a: meld.app.App, mut sh: ui.app.Shell<ui.app.Main, meld.app.Msg>) {
+    let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: 1280.0, h: 820.0 }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask }
+    sh.window_with(ui.app.MAIN, "${a.tabs[a.cur].title()} – Bloody Meld", ui.app.WindowSpec { kind, theme: if a.dark { .Dark } else { .Light } })
+    sh.on_close(.Do(.Quit))
+    sh.on_change { i => .Resize { w: i.w, h: i.h } }
+    sh.on_quit(.Do(.Quit))
+}
+
+/// Opens everything the command line asked for.
+priv fn start(args: meld.cli.Args) -> meld.app.App needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let a = meld.app.App { dark: dark_mode(), w: 1280.0, h: 820.0 }
+    for i in 0..args.tabs.len() {
+        let opened = a.open(args.tabs[i])
+        if !opened || i > 0 { continue }
+        let t = a.cur
+        if a.tabs[t].kind is .File {
+            for k in 0..std.num.min<u64>(args.labels.len(), a.tabs[t].file.panes.len()) { a.tabs[t].file.panes[k].label = args.labels[k].clone() }
+            if args.auto_merge {
+                a.tabs[t].file.merge_all()
+                // On to the first conflict that is left.
+                a.tabs[t].file.start()
+            }
+            if !args.output.is_empty() { a.tabs[t].file.set_output(args.output) }
+        }
+        if args.auto_compare && (a.tabs[t].kind is .Dir | .Vc) { a.compare_all() }
+    }
+    if a.tabs.is_empty() { a.tabs.push(meld.app.Tab {}) }
+    a.cur = 0
+    a.layout()
+    a
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live } {
+        let args = meld.cli.parse(std.os.args()) catch {
+            meld.cli.Usage { why } => {
+                std.sys.Stdio.eprintln("bloody-meld: $why")
+                return 2
+            }
+        }
+        if args.help {
+            let _ = try std.sys.Stdio.write_out(meld.cli.USAGE)
+            return 0
+        }
+        if args.version {
+            let _ = try std.sys.Stdio.write_out("bloody-meld ${meld.cli.VERSION}\n")
+            return 0
+        }
+        let a = start(args)
+        let r = ui.app.Runner.open<ui.app.Main, meld.app.Msg>()
+        defer r.close()
+        let started = false
+        while r.next(mut a, shell, |_id, s, mut v| meld.view.draw(s, mut v), |mut s, move m, mut cmds| s.on(move m, mut cmds)) {
+            if !r.is_open(ui.app.MAIN) {
+                std.sys.Stdio.eprintln("bloody-meld: couldn't open a window")
+                return 1
+            }
+            if !started {
+                started = true
+                let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: 0 }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
+            }
+            let host = r.window_handle(ui.app.MAIN)
+            if a.copied is .Some(text) {
+                let _ = ui.engine.host_clipboard_write(host, text)
+                a.copied = .None
+            }
+            if a.paste {
+                a.paste = false
+                if ui.engine.host_clipboard_read(host) is .Some(text) { a.pasted(text) }
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
+            if a.browse is .Some(want) {
+                a.browse = .None
+                let options = ui.desktop.OpenFileOptions { can_choose_files: !want.1, can_choose_directories: want.1 }
+                let picked = ui.desktop.open_files(options) catch { _ => .None }
+                if picked is .Some(files) && files.len() > 0 {
+                    let _ = r.send(mut a, ui.app.MAIN, .Browsed { slot: want.0, path: files[0].clone() }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
+                }
+            }
+        }
+        0
+    }
+}

@@ -1,0 +1,184 @@
+/// A Git working copy: what changed, and the commands that act on it. Everything goes through
+/// the `git` program, so its own settings and hooks apply.
+namespace meld.vc
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Modified, Added, Deleted, Renamed, Untracked, Conflict }
+
+@derive(Eq, Show)
+pub struct Item {
+    pub path: str
+    /// Where a renamed file was before; otherwise the same as `path`.
+    pub from: str
+    pub kind: Kind
+    /// Whether the index holds a change to commit, and whether the file has more on top of it.
+    pub staged: bool
+    pub unstaged: bool
+}
+
+pub struct Vc {
+    pub root: str = ""
+    pub branch: str = ""
+    pub items: Vec<Item> = []
+    pub list: meld.list.List = meld.list.List {}
+    pub comment: str = ""
+    pub message: str = ""
+}
+
+/// Runs git in `dir` and returns its output, or what it said went wrong.
+priv fn git(dir: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { Failed } {
+    let argv: Vec<std.bytes.Bytes> = []
+    for a in ["git"] { argv.push(bytes_of(a)) }
+    for a in args { argv.push(bytes_of(a)) }
+    let cmd = std.sys.RawCommand.new(move argv)
+    cmd.in_dir(dir)
+    let ran = std.sys.run_bytes_batch([move cmd], 1) catch { e => fail Failed { why: "Couldn't run git: ${e.kind}" } }
+    let out = ran[0]
+    if out.spawn is .Some(e) { fail Failed { why: "Couldn't run git: ${e.kind}" } }
+    if !(out.status is .Code { code: 0 }) {
+        let said = std.text.from_utf8_lossy(out.stderr)
+        fail Failed { why: if said.trim().is_empty() { std.text.from_utf8_lossy(out.stdout).trim().clone() } else { said.trim().clone() } }
+    }
+    if out.truncated { fail Failed { why: "git printed more than can be read" } }
+    out.stdout.clone()
+}
+
+pub struct Failed { pub why: str }
+
+priv fn bytes_of(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    b.push_str(s)
+    b
+}
+
+/// Opens the working copy that holds `path`, a file or a folder.
+pub fn Vc.open(path: str) -> Vc needs { std.sys.Process } fails { Failed } {
+    let top = std.text.from_utf8_lossy(git(path, ["rev-parse", "--show-toplevel"])?)
+    let vc = Vc { root: top.trim_end().clone() }
+    vc.refresh()
+    vc
+}
+
+pub fn Vc.refresh(mut vc: Vc) needs { std.sys.Process } {
+    let out = git(vc.root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]) catch {
+        Failed { why } => {
+            vc.message = why
+            return
+        }
+    }
+    vc.items = parse(out)
+    vc.branch = try { std.text.from_utf8_lossy(git(vc.root, ["symbolic-ref", "--short", "-q", "HEAD"])?).trim().clone() } catch { Failed { why: _ } => "no branch" }
+}
+
+/// Reads `git status --porcelain=v1 -z`: `XY path`, then the old path for a rename.
+priv fn parse(out: [u8]) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let text = std.text.from_utf8_lossy(out)
+    let parts = text.split("\0")
+    let i: u64 = 0
+    while i < parts.len() {
+        let e = parts[i]
+        i += 1
+        if e.len() < 4 { continue }
+        let x = e.byte(0)
+        let y = e.byte(1)
+        let path = e[3..e.len()].clone()
+        let from = path.clone()
+        if (x == 'R' || x == 'C' || y == 'R' || y == 'C') && i < parts.len() {
+            from = parts[i].clone()
+            i += 1
+        }
+        let conflict = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')
+        let kind: Kind = if conflict { .Conflict } else if x == '?' { .Untracked } else if x == 'D' || y == 'D' { .Deleted } else if x == 'A' || y == 'A' { .Added } else if x == 'R' || y == 'R' || x == 'C' { .Renamed } else { .Modified }
+        items.push(Item { path: move path, from: move from, kind, staged: !conflict && x != ' ' && x != '?', unstaged: conflict || y != ' ' })
+    }
+    items
+}
+
+pub fn Vc.current(vc: Vc) -> Option<u64> {
+    if vc.list.row < vc.items.len() { .Some(vc.list.row) } else { .None }
+}
+
+/// A read-only pane with a file as git has it.
+priv fn Vc.old_pane(vc: Vc, spec: str, label: str) -> meld.filediff.Pane needs { std.sys.Process } {
+    let pane = meld.filediff.Pane { label: label.clone(), problem: "This side comes from Git, so it can't be edited", text: meld.buffer.Text.empty() }
+    let bytes = git(vc.root, ["show", spec.clone()]) catch { Failed { why } => {
+        pane.problem = why
+        return pane
+    } }
+    match meld.buffer.decode(bytes) {
+        .Some(t) => pane.text = move t
+        .None => pane.problem = "Git has a binary file here"
+    }
+    pane
+}
+
+/// The comparison a row opens: the last commit against the working copy, or both sides of a
+/// conflict around the file being merged.
+pub fn Vc.compare(vc: Vc, item: u64) -> meld.filediff.FileDiff needs { std.sys.Fs, std.sys.Process } {
+    let it = vc.items[item]
+    let here = meld.filediff.Pane.load(std.path.join(vc.root, it.path))
+    match it.kind {
+        .Conflict => meld.filediff.FileDiff.new([
+            vc.old_pane(":2:${it.path}", "${it.path} (ours)")
+            move here
+            vc.old_pane(":3:${it.path}", "${it.path} (theirs)")
+        ])
+        .Untracked | .Added => meld.filediff.FileDiff.new([meld.filediff.Pane { label: "Not in the last commit", problem: "Not in the last commit", text: meld.buffer.Text.empty() }, move here])
+        _ => meld.filediff.FileDiff.new([vc.old_pane("HEAD:${it.from}", "${it.from} (last commit)"), move here])
+    }
+}
+
+/// Runs a git command that changes something, then reads the status again.
+priv fn Vc.act(mut vc: Vc, args: [str], done: str) -> bool needs { std.sys.Process } {
+    let ok = true
+    vc.message = done.clone()
+    try {
+        let _ = git(vc.root, args)?
+    } catch { Failed { why } => {
+        vc.message = why
+        ok = false
+    } }
+    vc.refresh()
+    ok
+}
+
+// `:(literal)` stops git from reading `*` or `:` in a file name as a pattern.
+priv fn literal(path: str) -> str { ":(literal)$path" }
+
+pub fn Vc.stage(mut vc: Vc, item: u64) needs { std.sys.Process } {
+    let path = vc.items[item].path.clone()
+    let _ = vc.act(["add", "-A", "--", literal(path)], "Staged $path")
+}
+
+pub fn Vc.unstage(mut vc: Vc, item: u64) needs { std.sys.Process } {
+    let path = vc.items[item].path.clone()
+    let from = vc.items[item].from.clone()
+    let _ = vc.act(["reset", "-q", "--", literal(path), literal(from)], "Unstaged $path")
+}
+
+/// Puts a file back to what the last commit has. Only for files that are in the last commit.
+pub fn Vc.revert(mut vc: Vc, item: u64) needs { std.sys.Process } {
+    let path = vc.items[item].path.clone()
+    if !(vc.items[item].kind is .Modified | .Deleted) {
+        vc.message = "Only changed or deleted files can be reverted"
+        return
+    }
+    let _ = vc.act(["checkout", "HEAD", "--", literal(path)], "Reverted $path")
+}
+
+/// Commits what is staged.
+pub fn Vc.commit(mut vc: Vc) needs { std.sys.Process } {
+    if vc.comment.trim().is_empty() {
+        vc.message = "Write a commit message first"
+        return
+    }
+    let staged = false
+    for it in vc.items { if it.staged { staged = true } }
+    if !staged {
+        vc.message = "Nothing is staged"
+        return
+    }
+    let text = vc.comment.clone()
+    if vc.act(["commit", "-q", "-m", text], "Committed") { vc.comment = "" }
+}

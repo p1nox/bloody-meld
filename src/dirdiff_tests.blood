@@ -1,0 +1,90 @@
+namespace meld.dirdiff
+
+/// A fresh folder in the system's temporary folder, removed by the caller.
+priv fn fresh(name: str) -> str needs { std.sys.Fs, std.sys.Host } fails { std.sys.IoError } {
+    let dir = std.path.join(std.sys.temp_dir(), "bloody-meld-test-$name-${std.sys.Clock.now()}")
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.resolve(dir)?
+}
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.path.parent(path)).ok() is .Some(up) { std.sys.Fs.make_dir_all(up)? }
+    std.sys.write_text(path, text)?
+}
+
+priv fn finish(mut d: DirDiff) needs { std.sys.Fs, std.sys.Clock } { while d.scanning() { d.step() } }
+
+priv fn seen(d: DirDiff) -> str {
+    std.text.join(["${d.nodes[n].path}:${d.nodes[n].state}" for n in d.rows()], " ").replace("State.", "")
+}
+
+test "scanning finds what differs, and copying fixes it" {
+    provide { std.sys.Host } {
+        let top = fresh("dirs")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/same.txt", "x\n")?
+        write("$top/b/same.txt", "x\n")?
+        write("$top/a/mod.txt", "one\n")?
+        write("$top/b/mod.txt", "two\n")?
+        write("$top/a/sub/deep/new.txt", "n\n")?
+        write("$top/a/sub/k", "k")?
+        write("$top/b/sub/k", "k")?
+        write("$top/a/.git/config", "secret")?
+        let d = DirDiff.new(["$top/a", "$top/b"], diff.Options {})
+        finish(mut d)
+        assert seen(d) == "sub:Modified mod.txt:Modified same.txt:Same"
+        d.show.same = false
+        assert seen(d) == "sub:Modified mod.txt:Modified"
+        d.show.same = true
+        // The first change is the folder only one side has, and going there opens its parent.
+        d.list.row = 0
+        d.next_change(true)
+        assert seen(d).starts_with("sub:Modified sub/deep:New")
+        let deep = d.current() ?? 0
+        assert d.nodes[deep].path == "sub/deep" && !d.replaces(deep, 1)
+        d.transfer(deep, 0, 1)
+        finish(mut d)
+        assert std.sys.Fs.read_text("$top/b/sub/deep/new.txt")? == "n\n"
+        assert seen(d) == "sub:Same sub/deep:Same sub/k:Same mod.txt:Modified same.txt:Same"
+        d.next_change(true)
+        let file = d.current() ?? 0
+        assert d.nodes[file].path == "mod.txt" && d.replaces(file, 0)
+        d.transfer(file, 1, 0)
+        finish(mut d)
+        assert std.sys.Fs.read_text("$top/a/mod.txt")? == "two\n" && d.nodes[0].state is .Same
+    }
+}
+
+test "text options apply to files, and three sides need all three" {
+    provide { std.sys.Host } {
+        let top = fresh("three")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/x", "a  b\n")?
+        write("$top/b/x", "a b\n")?
+        write("$top/c/x", "a b\n")?
+        write("$top/a/y", "")?
+        write("$top/c/y", "")?
+        let d = DirDiff.new(["$top/a", "$top/b", "$top/c"], diff.Options {})
+        finish(mut d)
+        assert seen(d) == "x:Modified y:New"
+        d.options.space = .Change
+        d.rescan()
+        finish(mut d)
+        assert seen(d) == "x:Same y:New"
+    }
+}
+
+test "a link to a parent folder doesn't loop, and a pipe is never read" {
+    provide { std.sys.Host } {
+        let top = fresh("links")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/f", "1")?
+        write("$top/b/f", "1")?
+        assert run("ln", ["-s", "..", "$top/a/up"]) == ""
+        assert run("mkfifo", ["$top/a/pipe", "$top/b/pipe"]) == ""
+        let d = DirDiff.new(["$top/a", "$top/b"], diff.Options {})
+        finish(mut d)
+        assert d.nodes.len() < 40
+        assert seen(d) == "up:New f:Same pipe:Error"
+    }
+}

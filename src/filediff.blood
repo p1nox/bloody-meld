@@ -1,0 +1,637 @@
+/// A two- or three-way file comparison: the panes, their edits, and everything a command can do.
+namespace meld.filediff
+
+pub struct Pane {
+    /// Where the text came from; empty for a blank pane.
+    pub path: str = ""
+    /// Where saving writes to: `path`, unless `--output` says otherwise.
+    pub target: str = ""
+    pub label: str = ""
+    pub text: meld.buffer.Text
+    /// A hash of `target` as last seen on disk, `.None` when it isn't there.
+    pub disk: Option<u64> = .None
+    pub rev: u64 = 0
+    /// The `rev` that matches the file, `.None` when nothing on disk does.
+    pub saved: Option<u64> = .Some(0)
+    pub caret: meld.buffer.Pos = meld.buffer.Pos {}
+    pub anchor: meld.buffer.Pos = meld.buffer.Pos {}
+    /// The column vertical moves aim for.
+    pub goal: Option<u64> = .None
+    pub scroll: f32 = 0.0
+    /// Why the pane can't be edited; empty when it can.
+    pub problem: str = ""
+}
+
+/// One undoable replacement of whole lines. Edits that share a `group` are undone together.
+struct Edit {
+    pane: u64
+    at: u64
+    old: Vec<str>
+    new: Vec<str>
+    rev_before: u64
+    rev_after: u64
+    caret_before: meld.buffer.Pos
+    caret_after: meld.buffer.Pos
+    group: u64
+    typing: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Saved { Done, NeedsPath, ChangedOnDisk, CantEncode, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum How { Replace, CopyAbove, CopyBelow, Delete }
+
+@derive(Copy, Eq, Show)
+pub enum Move { Char, Word, LineEdge, Line, Page, FileEdge }
+
+pub struct FileDiff {
+    pub panes: Vec<Pane> = []
+    pub changes: Vec<meld.chunks.Change> = []
+    /// The differing characters inside replaced lines: left pane, middle against left, middle
+    /// against right, right pane.
+    pub marks: Vec<Vec<meld.chunks.Span>> = []
+    pub options: diff.Options = diff.Options {}
+    pub focus: u64 = 0
+    pub hscroll: f32 = 0.0
+    /// What the window last drew, set before each command so it can keep the caret in view.
+    pub page: f32 = 600.0
+    pub width: f32 = 400.0
+    pub line_h: f32 = 18.0
+    pub cell_w: f32 = 7.8
+    pub query: str = ""
+    pub replacement: str = ""
+    pub match_case: bool = false
+    pub message: str = ""
+    undo: Vec<Edit> = []
+    redo: Vec<Edit> = []
+    revs: u64 = 0
+    groups: u64 = 0
+}
+
+// ---- Files ----
+
+priv fn hash(bytes: [u8]) -> u64 { std.hash.xxh64(bytes, 0) }
+
+priv fn disk_hash(path: str) -> Option<u64> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    (try std.sys.Fs.read(path)).ok().map { move b => hash(b) }
+}
+
+/// Reads `path` into a pane. A file that can't be shown becomes a locked, empty pane.
+pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
+    let pane = Pane { path: path.clone(), target: path.clone(), text: meld.buffer.Text.empty() }
+    if path.is_empty() { return pane }
+    let bytes = std.sys.Fs.read(path) catch {
+        e => {
+            pane.problem = "Can't read this file: ${e.kind}"
+            return pane
+        }
+    }
+    pane.disk = .Some(hash(bytes))
+    if meld.buffer.decode(bytes) is .Some(text) {
+        pane.text = move text
+    } else {
+        pane.problem = "This looks like a binary file, so it can't be edited here"
+    }
+    // Git passes /dev/null for the missing side of an added or deleted file.
+    if path == "/dev/null" { pane.problem = "No file on this side" }
+    pane
+}
+
+pub fn Pane.modified(p: Pane) -> bool { p.saved != .Some(p.rev) }
+
+pub fn Pane.name(p: Pane) -> str {
+    if !p.label.is_empty() { p.label.clone() } else if p.target.is_empty() { "Untitled" } else { p.target.clone() }
+}
+
+/// Loads the files; `start` compares them.
+pub fn FileDiff.open(paths: [str]) -> FileDiff needs { std.sys.Fs } {
+    let panes: Vec<Pane> = []
+    for p in paths { panes.push(Pane.load(p)) }
+    FileDiff.new(move panes)
+}
+
+pub fn FileDiff.new(move panes: Vec<Pane>) -> FileDiff {
+    let f = FileDiff { panes: move panes }
+    // The middle pane is where a three-way merge happens.
+    if f.panes.len() == 3 { f.focus = 1 }
+    f
+}
+
+/// Compares and goes to the first conflict or change, once the window has given it a size.
+pub fn FileDiff.start(mut f: FileDiff) {
+    // Start on a side that can be edited, if there is one.
+    for i in 0..f.panes.len() {
+        if f.panes[f.focus].problem.is_empty() { break }
+        if f.panes[i].problem.is_empty() { f.focus = i }
+    }
+    f.compare()
+    f.go_first()
+}
+
+/// Moves to another pane, onto the line level with the caret's.
+pub fn FileDiff.switch_to(mut f: FileDiff, pane: u64) {
+    let from = f.focus
+    let row = (f.panes[from].caret.line.to_f32() * f.line_h - f.panes[from].scroll + f.panes[pane].scroll) / f.line_h
+    f.place(pane, meld.buffer.Pos { line: std.num.max<f32>(row, 0.0).to_u64(), col: 0 }, false)
+    f.reveal()
+}
+
+/// Saves merges of the middle (or right) pane to `path` instead of over its own file.
+pub fn FileDiff.set_output(mut f: FileDiff, path: str) needs { std.sys.Fs } {
+    let same = f.panes[1].path == path
+    f.panes[1].target = path.clone()
+    f.panes[1].disk = disk_hash(path)
+    if !same { f.panes[1].saved = .None }
+}
+
+pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { std.sys.Fs } {
+    let target = f.panes[pane].target.clone()
+    if target.is_empty() { return .NeedsPath }
+    if !f.panes[pane].problem.is_empty() {
+        f.message = "${f.panes[pane].problem}"
+        return .Failed
+    }
+    if !force && disk_hash(target) != f.panes[pane].disk { return .ChangedOnDisk }
+    let .Some(bytes) = f.panes[pane].text.encode() else { return .CantEncode }
+    let now = hash(bytes)
+    try {
+        if std.sys.Fs.exists(target)? {
+            // `write` replaces the file, so follow a symlink to keep the link itself.
+            std.sys.Fs.write(std.sys.Fs.resolve(target)?, bytes)?
+        } else {
+            std.sys.Fs.write_atomic(target, bytes)?
+        }
+    } catch {
+        e => {
+            f.message = "Couldn't save $e"
+            return .Failed
+        }
+    }
+    f.panes[pane].disk = .Some(now)
+    f.panes[pane].saved = .Some(f.panes[pane].rev)
+    f.message = "Saved $target"
+    .Done
+}
+
+/// Points a pane at another file. Its text is unsaved until written there.
+pub fn FileDiff.save_as(mut f: FileDiff, pane: u64, path: str) needs { std.sys.Fs } {
+    f.panes[pane].target = path.clone()
+    f.panes[pane].path = path.clone()
+    f.panes[pane].label = ""
+    f.panes[pane].disk = disk_hash(path)
+    f.panes[pane].saved = .None
+}
+
+/// Reads every file again, dropping edits.
+pub fn FileDiff.reload(mut f: FileDiff) needs { std.sys.Fs } {
+    for i in 0..f.panes.len() {
+        if f.panes[i].path.is_empty() { continue }
+        let fresh = Pane.load(f.panes[i].path)
+        let old = f.panes[i]
+        fresh.label = old.label.clone()
+        fresh.scroll = old.scroll
+        fresh.caret = meld.buffer.clamp(fresh.text.lines, old.caret)
+        fresh.anchor = fresh.caret
+        if old.target != old.path {
+            fresh.target = old.target.clone()
+            fresh.disk = disk_hash(fresh.target)
+            fresh.saved = .None
+        }
+        f.panes[i] = move fresh
+    }
+    f.undo.clear()
+    f.redo.clear()
+    f.compare()
+}
+
+pub fn FileDiff.modified(f: FileDiff) -> bool {
+    for p in f.panes { if p.modified() { return true } }
+    false
+}
+
+// ---- Comparing ----
+
+// shortcut: compares the whole files after every edit, move to a windowed re-diff if typing lags in huge files
+pub fn FileDiff.compare(mut f: FileDiff) {
+    let three = f.panes.len() == 3
+    let none: Vec<str> = []
+    let right = if three { f.panes[2].text.lines.view_of() } else { none.view_of() }
+    f.changes = meld.chunks.compare(f.panes[0].text.lines, f.panes[1].text.lines, right, three, f.options)
+    let marks: Vec<Vec<meld.chunks.Span>> = [[], [], [], []]
+    for c in f.changes {
+        for side in 0..2u64 {
+            let .Some(k) = (if side == 0 { c.left } else { c.right }) else { continue }
+            if k.a0 == k.a1 || k.b0 == k.b1 { continue }
+            let (mid, other) = meld.chunks.inline(f.panes[1].text.lines[k.a0..k.a1], f.panes[side * 2].text.lines[k.b0..k.b1])
+            for m in mid { marks[1 + side].push(meld.chunks.Span { line: m.line + k.a0, ..m }) }
+            for m in other { marks[side * 3].push(meld.chunks.Span { line: m.line + k.b0, ..m }) }
+        }
+    }
+    f.marks = move marks
+}
+
+pub fn FileDiff.conflicts(f: FileDiff) -> u64 {
+    let n: u64 = 0
+    for c in f.changes { if c.is_conflict() { n += 1 } }
+    n
+}
+
+/// The change the caret is in.
+pub fn FileDiff.current(f: FileDiff) -> Option<u64> {
+    let line = f.panes[f.focus].caret.line
+    for i in 0..f.changes.len() {
+        if f.changes[i].range(f.focus) is .Some(r) {
+            if line >= r.0 && (line < r.1 || line == r.0) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// The closest change after (or before) the caret, not counting the one it is in.
+pub fn FileDiff.neighbour(f: FileDiff, forward: bool, conflicts: bool) -> Option<u64> {
+    let line = f.panes[f.focus].caret.line
+    let here = f.current()
+    let found: Option<u64> = .None
+    for i in 0..f.changes.len() {
+        if here == .Some(i) || (conflicts && !f.changes[i].is_conflict()) { continue }
+        let .Some(r) = f.changes[i].range(f.focus) else { continue }
+        if forward && r.0 > line { return .Some(i) }
+        if !forward && r.0 < line { found = .Some(i) }
+    }
+    found
+}
+
+pub fn FileDiff.go_to(mut f: FileDiff, change: u64) {
+    let .Some(r) = f.changes[change].range(f.focus) else { return }
+    f.go_to_line(r.0)
+}
+
+pub fn FileDiff.go_to_line(mut f: FileDiff, line: u64) {
+    let p = f.focus
+    f.place(p, meld.buffer.Pos { line, col: 0 }, false)
+    let y = f.panes[p].caret.line.to_f32() * f.line_h
+    f.scroll_to(p, y - f.page / 3.0)
+}
+
+/// Starts at the first conflict, or the first change.
+priv fn FileDiff.go_first(mut f: FileDiff) {
+    let first: Option<u64> = .None
+    for i in 0..f.changes.len() {
+        if f.changes[i].range(f.focus) is .None { continue }
+        if f.changes[i].is_conflict() {
+            first = .Some(i)
+            break
+        }
+        if first is .None { first = .Some(i) }
+    }
+    if first is .Some(i) { f.go_to(i) }
+}
+
+// ---- Editing ----
+
+priv fn FileDiff.new_group(mut f: FileDiff) -> u64 {
+    f.groups += 1
+    f.groups
+}
+
+/// Replaces `count` lines at `at` in `pane`. Every change to a pane's text goes through here.
+priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with: Vec<str>,
+    caret: meld.buffer.Pos, group: u64, typing: bool) {
+    if !f.panes[pane].problem.is_empty() {
+        f.message = f.panes[pane].problem.clone()
+        return
+    }
+    // A pane always has at least one line.
+    if with.is_empty() && count == f.panes[pane].text.lines.len() { with.push("") }
+    let before = f.panes[pane].caret
+    let rev = f.panes[pane].rev
+    f.revs += 1
+    let old = meld.buffer.splice(mut f.panes[pane].text.lines, at, count, with)
+    f.panes[pane].rev = f.revs
+    f.panes[pane].caret = meld.buffer.clamp(f.panes[pane].text.lines, caret)
+    f.panes[pane].anchor = f.panes[pane].caret
+    f.panes[pane].goal = .None
+    f.redo.clear()
+    f.message = ""
+    let after = f.panes[pane].caret
+    let n = f.undo.len()
+    // Typing along one line is one undo step, unless that would skip over the saved text.
+    if typing && n > 0 && count == 1 && with.len() == 1 && f.panes[pane].saved != .Some(rev) {
+        let last = f.undo[n - 1]
+        if last.typing && last.pane == pane && last.at == at && last.new.len() == 1 && last.caret_after == before {
+            f.undo[n - 1].new = move with
+            f.undo[n - 1].rev_after = f.revs
+            f.undo[n - 1].caret_after = after
+            return
+        }
+    }
+    f.undo.push(Edit {
+        pane, at, old: move old, new: move with, rev_before: rev, rev_after: f.revs
+        caret_before: before, caret_after: after, group, typing
+    })
+}
+
+/// Undoes (or redoes) the last group of edits.
+pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
+    let group: Option<u64> = .None
+    loop {
+        let popped = if back { (try f.undo.pop()).ok() } else { (try f.redo.pop()).ok() }
+        let .Some(e) = popped else { break }
+        if group is .Some(g) && e.group != g {
+            if back { f.undo.push(move e) } else { f.redo.push(move e) }
+            break
+        }
+        group = .Some(e.group)
+        if back {
+            let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.new.len(), e.old)
+            f.panes[e.pane].rev = e.rev_before
+            f.panes[e.pane].caret = e.caret_before
+        } else {
+            let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.old.len(), e.new)
+            f.panes[e.pane].rev = e.rev_after
+            f.panes[e.pane].caret = e.caret_after
+        }
+        f.panes[e.pane].anchor = f.panes[e.pane].caret
+        f.panes[e.pane].goal = .None
+        f.focus = e.pane
+        if back { f.redo.push(move e) } else { f.undo.push(move e) }
+    }
+    if group is .None { return }
+    f.compare()
+    f.reveal()
+}
+
+pub fn FileDiff.can_undo(f: FileDiff) -> bool { !f.undo.is_empty() }
+
+pub fn FileDiff.can_redo(f: FileDiff) -> bool { !f.redo.is_empty() }
+
+pub fn FileDiff.selection(f: FileDiff, pane: u64) -> (meld.buffer.Pos, meld.buffer.Pos) {
+    let p = f.panes[pane]
+    if p.anchor <= p.caret { (p.anchor, p.caret) } else { (p.caret, p.anchor) }
+}
+
+pub fn FileDiff.selected_text(f: FileDiff) -> str {
+    let (from, to) = f.selection(f.focus)
+    let t = f.panes[f.focus].text
+    meld.buffer.slice(t.lines, from, to, t.eol.text())
+}
+
+/// Puts `text` in place of the selection.
+pub fn FileDiff.insert(mut f: FileDiff, text: str) {
+    let (from, to) = f.selection(f.focus)
+    let (lines, caret) = meld.buffer.replaced(f.panes[f.focus].text.lines, from, to, text)
+    let group = f.new_group()
+    f.edit(f.focus, from.line, to.line - from.line + 1, move lines, caret, group, from == to && !text.contains("\n"))
+    f.compare()
+    f.reveal()
+}
+
+/// Deletes the selection, or up to where `by` would move the caret.
+pub fn FileDiff.erase(mut f: FileDiff, by: Move, forward: bool) {
+    if f.panes[f.focus].caret == f.panes[f.focus].anchor {
+        let target = f.target(by, forward)
+        f.panes[f.focus].anchor = target
+    }
+    if f.panes[f.focus].caret != f.panes[f.focus].anchor { f.insert("") }
+}
+
+pub fn FileDiff.select_all(mut f: FileDiff) {
+    let last = f.panes[f.focus].text.lines.len() - 1
+    f.panes[f.focus].anchor = meld.buffer.Pos {}
+    f.panes[f.focus].caret = meld.buffer.Pos { line: last, col: f.panes[f.focus].text.lines[last].len() }
+}
+
+// ---- Moving ----
+
+priv fn FileDiff.target(f: FileDiff, by: Move, forward: bool) -> meld.buffer.Pos {
+    let p = f.panes[f.focus]
+    let lines = p.text.lines.view_of()
+    let at = p.caret
+    let line = lines[at.line]
+    let last = lines.len() - 1
+    let next_line = if at.line < last { meld.buffer.Pos { line: at.line + 1, col: 0 } } else { at }
+    let prev_line = if at.line > 0 { meld.buffer.Pos { line: at.line - 1, col: lines[at.line - 1].len() } } else { at }
+    let rows = std.num.max<u64>((f.page / f.line_h).to_u64(), 2) - 1
+    let col = p.goal ?? at.col
+    match by {
+        .Char => if forward {
+            if at.col == line.len() { next_line } else { meld.buffer.Pos { col: meld.buffer.next_char(line, at.col), ..at } }
+        } else {
+            if at.col == 0 { prev_line } else { meld.buffer.Pos { col: meld.buffer.prev_char(line, at.col), ..at } }
+        }
+        .Word => if forward {
+            if at.col == line.len() { next_line } else { meld.buffer.Pos { col: meld.buffer.next_word(line, at.col), ..at } }
+        } else {
+            if at.col == 0 { prev_line } else { meld.buffer.Pos { col: meld.buffer.prev_word(line, at.col), ..at } }
+        }
+        .LineEdge => meld.buffer.Pos { col: if forward { line.len() } else { 0 }, ..at }
+        .Line => if forward {
+            if at.line == last { meld.buffer.Pos { col: line.len(), ..at } } else { meld.buffer.Pos { line: at.line + 1, col } }
+        } else {
+            if at.line == 0 { meld.buffer.Pos {} } else { meld.buffer.Pos { line: at.line - 1, col } }
+        }
+        .Page => meld.buffer.Pos { line: if forward { at.line + rows } else { at.line - std.num.min<u64>(rows, at.line) }, col }
+        .FileEdge => if forward { meld.buffer.Pos { line: last, col: lines[last].len() } } else { meld.buffer.Pos {} }
+    }
+}
+
+pub fn FileDiff.move_caret(mut f: FileDiff, by: Move, forward: bool, select: bool) {
+    let (from, to) = f.selection(f.focus)
+    let vertical = by is .Line | .Page
+    let goal: Option<u64> = if vertical { .Some(f.panes[f.focus].goal ?? f.panes[f.focus].caret.col) } else { .None }
+    // An arrow key first collapses a selection to the side it points at.
+    let to_pos = if by is .Char && !select && from != to { if forward { to } else { from } } else { f.target(by, forward) }
+    f.place(f.focus, to_pos, select)
+    f.panes[f.focus].goal = goal
+    f.reveal()
+}
+
+/// Puts the caret at `pos`, extending the selection when `select` is set.
+pub fn FileDiff.place(mut f: FileDiff, pane: u64, pos: meld.buffer.Pos, select: bool) {
+    f.focus = pane
+    f.panes[pane].caret = meld.buffer.clamp(f.panes[pane].text.lines, pos)
+    if !select { f.panes[pane].anchor = f.panes[pane].caret }
+    f.panes[pane].goal = .None
+}
+
+pub fn FileDiff.select_word(mut f: FileDiff, pane: u64, pos: meld.buffer.Pos) {
+    f.place(pane, pos, false)
+    let at = f.panes[pane].caret
+    let (from, to) = meld.buffer.word_at(f.panes[pane].text.lines[at.line], at.col)
+    f.panes[pane].anchor = meld.buffer.Pos { col: from, ..at }
+    f.panes[pane].caret = meld.buffer.Pos { col: to, ..at }
+}
+
+pub fn FileDiff.select_line(mut f: FileDiff, pane: u64, line: u64) {
+    f.place(pane, meld.buffer.Pos { line, col: 0 }, false)
+    let at = f.panes[pane].caret.line
+    let last = f.panes[pane].text.lines.len() - 1
+    f.panes[pane].caret = if at < last {
+        meld.buffer.Pos { line: at + 1, col: 0 }
+    } else {
+        meld.buffer.Pos { line: at, col: f.panes[pane].text.lines[at].len() }
+    }
+}
+
+// ---- Scrolling ----
+
+priv fn FileDiff.max_scroll(f: FileDiff, pane: u64) -> f32 {
+    std.num.max<f32>(f.panes[pane].text.lines.len().to_f32() * f.line_h - f.page, 0.0)
+}
+
+/// Scrolls `pane` to `y` and brings the other panes along so matching lines stay level.
+/// Panes 0 and 2 follow pane 1, as in Meld's `_sync_vscroll`.
+pub fn FileDiff.scroll_to(mut f: FileDiff, pane: u64, y: f32) {
+    f.panes[pane].scroll = std.num.clamp<f32>(y, 0.0, f.max_scroll(pane))
+    if pane == 1 {
+        for other in 0..f.panes.len() { if other != 1 { f.follow(1, other) } }
+    } else {
+        f.follow(pane, 1)
+        if f.panes.len() == 3 { f.follow(1, 2 - pane) }
+    }
+}
+
+priv fn FileDiff.follow(mut f: FileDiff, leader: u64, pane: u64) {
+    let half = f.page / 2.0
+    if half <= 0.0 { return }
+    let at = f.panes[leader].scroll
+    let lines = f.panes[leader].text.lines.len()
+    let height = std.num.max<f32>(lines.to_f32() * f.line_h, f.page)
+    // The level the panes line up at: mid-window, sliding to the edge near either end of the file.
+    let level = 0.5 * std.num.min<f32>(at / half, 1.0) + 0.5 * std.num.max<f32>((at - (height - 1.5 * f.page)) / half, 0.0)
+    let line = (at + f.page * level) / f.line_h
+    let chunks = meld.chunks.between(f.changes, leader, pane)
+    let other = meld.chunks.matching_line(chunks, line, lines, f.panes[pane].text.lines.len())
+    f.panes[pane].scroll = std.num.clamp<f32>(other * f.line_h - f.page * level, 0.0, f.max_scroll(pane))
+}
+
+/// Keeps sideways scrolling within the longest line.
+pub fn FileDiff.limit_hscroll(mut f: FileDiff) {
+    let widest: u64 = 0
+    for p in f.panes { for l in p.text.lines { if l.len() > widest { widest = l.len() } } }
+    // Bytes, so tabs and wide letters are only roughly right; caret moves scroll exactly.
+    f.hscroll = std.num.min<f32>(f.hscroll, std.num.max<f32>(widest.to_f32() * f.cell_w * 1.2 - f.width / 2.0, 0.0))
+}
+
+/// Scrolls just enough to show the caret.
+pub fn FileDiff.reveal(mut f: FileDiff) {
+    let p = f.panes[f.focus]
+    let y = p.caret.line.to_f32() * f.line_h
+    let scroll = p.scroll
+    let x = meld.fileview.cells(p.text.lines[p.caret.line], p.caret.col).to_f32() * f.cell_w
+    if y < scroll { scroll = y }
+    if y + f.line_h > scroll + f.page { scroll = y + f.line_h - f.page }
+    let margin = f.cell_w * 4.0
+    if x < f.hscroll { f.hscroll = std.num.max<f32>(x - margin, 0.0) }
+    if x + margin > f.hscroll + f.width { f.hscroll = x + margin - f.width }
+    f.scroll_to(f.focus, scroll)
+}
+
+// ---- Merging ----
+
+/// Applies a change from pane `from` to pane `to`, its neighbour.
+pub fn FileDiff.push(mut f: FileDiff, change: u64, from: u64, to: u64, how: How) {
+    let .Some(c) = f.changes[change].between(from, to) else { return }
+    let group = f.new_group()
+    let none: Vec<str> = []
+    let lines = f.panes[from].text.lines.slice(c.a0, c.a1)
+    match how {
+        .Replace => f.edit(to, c.b0, c.b1 - c.b0, move lines, meld.buffer.Pos { line: c.b0 }, group, false)
+        .CopyAbove => f.edit(to, c.b0, 0, move lines, meld.buffer.Pos { line: c.b0 }, group, false)
+        .CopyBelow => f.edit(to, c.b1, 0, move lines, meld.buffer.Pos { line: c.b1 }, group, false)
+        .Delete => f.edit(from, c.a0, c.a1 - c.a0, move none, meld.buffer.Pos { line: c.a0 }, group, false)
+    }
+    f.compare()
+    f.scroll_to(f.focus, f.panes[f.focus].scroll)
+}
+
+priv fn FileDiff.set_all(mut f: FileDiff, pane: u64, move lines: Vec<str>) {
+    if lines == f.panes[pane].text.lines { return }
+    let group = f.new_group()
+    f.edit(pane, 0, f.panes[pane].text.lines.len(), move lines, f.panes[pane].caret, group, false)
+    f.compare()
+    f.scroll_to(pane, f.panes[pane].scroll)
+}
+
+/// Brings every non-conflicting change from both sides into the middle pane.
+pub fn FileDiff.merge_all(mut f: FileDiff) {
+    if f.panes.len() != 3 { return }
+    f.set_all(1, meld.chunks.merge_all(f.changes, f.panes[0].text.lines, f.panes[1].text.lines, f.panes[2].text.lines))
+}
+
+// ---- Finding ----
+
+/// The next match in `line` at or after byte `from`.
+pub fn FileDiff.match_in(f: FileDiff, line: str, from: u64) -> Option<u64> {
+    if f.query.is_empty() || from > line.len() { return .None }
+    if f.match_case { return (try line.find_from(f.query, from)).ok() }
+    (try std.text.ascii_lower_str(line).find_from(std.text.ascii_lower_str(f.query), from)).ok()
+}
+
+/// Selects the next (or previous) match, wrapping around the file.
+pub fn FileDiff.find(mut f: FileDiff, forward: bool) {
+    if f.query.is_empty() { return }
+    let p = f.focus
+    let (from, to) = f.selection(p)
+    let n = f.panes[p].text.lines.len()
+    let hit: Option<meld.buffer.Pos> = .None
+    for k in 0..n + 1 {
+        let i = if forward { (to.line + k) % n } else { (from.line + n * 2 - k) % n }
+        let line = f.panes[p].text.lines[i]
+        if forward {
+            if f.match_in(line, if k == 0 { to.col } else { 0 }) is .Some(col) {
+                hit = .Some(meld.buffer.Pos { line: i, col })
+                break
+            }
+        } else {
+            let limit = if k == 0 { from.col } else { line.len() + 1 }
+            let at: u64 = 0
+            while f.match_in(line, at) is .Some(col) && col < limit {
+                hit = .Some(meld.buffer.Pos { line: i, col })
+                at = col + 1
+            }
+            if hit is .Some(_) { break }
+        }
+    }
+    let .Some(at) = hit else {
+        f.message = "No match for “${f.query}”"
+        return
+    }
+    f.message = ""
+    f.place(p, at, false)
+    f.place(p, meld.buffer.Pos { col: at.col + f.query.len(), ..at }, true)
+    f.reveal()
+}
+
+/// Replaces the selected match, then selects the next one.
+pub fn FileDiff.replace(mut f: FileDiff) {
+    let (from, to) = f.selection(f.focus)
+    let line = f.panes[f.focus].text.lines[from.line]
+    if from.line == to.line && to.col - from.col == f.query.len() && f.match_in(line, from.col) == .Some(from.col) {
+        let text = f.replacement.clone()
+        f.insert(text)
+    }
+    f.find(true)
+}
+
+pub fn FileDiff.replace_all(mut f: FileDiff) {
+    if f.query.is_empty() { return }
+    let count: u64 = 0
+    let lines: Vec<str> = []
+    for line in f.panes[f.focus].text.lines {
+        let out = ""
+        let at: u64 = 0
+        while f.match_in(line, at) is .Some(col) {
+            out.push(line[at..col])
+            out.push(f.replacement)
+            at = col + f.query.len()
+            count += 1
+        }
+        out.push(line[at..line.len()])
+        lines.push(move out)
+    }
+    f.set_all(f.focus, move lines)
+    f.message = "Replaced $count"
+}

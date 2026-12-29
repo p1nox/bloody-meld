@@ -1,0 +1,114 @@
+namespace meld.chunks
+
+priv fn chars(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.len() { out.push(s[i..i + 1].clone()) }
+    out
+}
+
+priv fn cmp3(l: str, m: str, r: str) -> Vec<Change> { compare(chars(l), chars(m), chars(r), true, diff.Options {}) }
+
+priv fn merged(l: str, m: str, r: str) -> str {
+    std.text.join(merge_all(cmp3(l, m, r), chars(l), chars(m), chars(r)), "")
+}
+
+test "two panes: insert, delete and replace are seen from the asking pane" {
+    let c = compare(chars("abXd"), chars("abcd"), [], false, diff.Options {})
+    assert c.len() == 1
+    assert c[0].left == .Some(Chunk { tag: .Replace, a0: 2, a1: 3, b0: 2, b1: 3 })
+    let d = compare(chars("abd"), chars("abcd"), [], false, diff.Options {})
+    assert between(d, 1, 0)[0] == Chunk { tag: .Delete, a0: 2, a1: 3, b0: 2, b1: 2 }
+    assert between(d, 0, 1)[0] == Chunk { tag: .Insert, a0: 2, a1: 2, b0: 2, b1: 3 }
+}
+
+test "three panes: separate edits merge, clashing edits conflict, equal edits agree" {
+    assert merged("aXcde", "abcde", "abcdY") == "aXcdY"
+    let clash = cmp3("aXc", "abc", "aYc")
+    assert clash.len() == 1 && clash[0].is_conflict()
+    assert merged("aXc", "abc", "aYc") == "abc"
+    let same = cmp3("aXc", "abc", "aXc")
+    assert same.len() == 1 && !same[0].is_conflict()
+    assert merged("aXc", "abc", "aXc") == "aXc"
+    assert merged("ac", "abc", "abcd") == "acd"
+    assert merged("aNbc", "abc", "aNbc") == "aNbc"
+}
+
+test "ignoring blank lines and spaces" {
+    let a: Vec<str> = ["x", "", "y"]
+    let b: Vec<str> = ["x", "y"]
+    assert compare(a, b, [], false, diff.Options {}).len() == 1
+    assert compare(a, b, [], false, diff.Options { ignore_blank: true }).is_empty()
+    let c: Vec<str> = ["a  b"]
+    let d: Vec<str> = ["a b"]
+    assert compare(c, d, [], false, diff.Options { space: .Change }).is_empty()
+}
+
+test "inline marks only what changed" {
+    let a: Vec<str> = ["let port = 8000"]
+    let b: Vec<str> = ["let port = 9000"]
+    let (x, y) = inline(a, b)
+    assert x.len() == 1 && x[0] == Span { line: 0, from: 11, to: 12 }
+    assert y == x
+    let c: Vec<str> = ["é1", "same"]
+    let d: Vec<str> = ["é2", "same"]
+    let (p, _) = inline(c, d)
+    assert p.len() == 1 && p[0] == Span { line: 0, from: 2, to: 3 }
+}
+
+test "scrolling lines up around chunks" {
+    let c: Vec<Chunk> = [Chunk { tag: .Insert, a0: 5, a1: 5, b0: 5, b1: 15 }]
+    assert matching_line(c, 2.0, 10, 20) == 2.0
+    assert matching_line(c, 8.0, 10, 20) == 18.0
+}
+
+/// A short text over a small alphabet, so edits often touch and overlap.
+priv fn some_text(mut random: std.Tape) -> str {
+    let out = ""
+    let letters = "abcd"
+    for _i in 0..random.pick(9) {
+        let k = random.pick(4)
+        out.push(letters[k..k + 1])
+    }
+    out
+}
+
+test "pulling every chunk makes the panes equal" (seed: u64, mut random: std.Tape) {
+    let l = some_text(mut random)
+    let m = some_text(mut random)
+    let c = compare(chars(l), chars(m), [], false, diff.Options {})
+    assert std.text.join(pull(between(c, 1, 0), chars(m), chars(l)), "") == l
+    assert std.text.join(pull(between(c, 0, 1), chars(l), chars(m)), "") == m
+}
+
+test "three-way chunks stay ordered, in range, and take a one-sided edit whole" (seed: u64, mut random: std.Tape) {
+    let l = some_text(mut random)
+    let m = some_text(mut random)
+    let r = some_text(mut random)
+    let c = cmp3(l, m, r)
+    for pane in 0..3u64 {
+        let size = if pane == 0 { l.len() } else if pane == 1 { m.len() } else { r.len() }
+        let last: u64 = 0
+        for x in c {
+            if x.range(pane) is .Some(p) {
+                assert last <= p.0 && p.0 <= p.1 && p.1 <= size
+                last = p.1
+            }
+        }
+    }
+    assert merged(l, m, m) == l
+    assert merged(m, m, r) == r
+}
+
+/// `into` with every non-conflicting chunk replaced by the other pane's lines.
+priv fn pull(chunks: [Chunk], into: [str], from: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let last: u64 = 0
+    for c in chunks {
+        if c.tag is .Conflict { continue }
+        for s in into[last..c.a0] { out.push(s.clone()) }
+        for s in from[c.b0..c.b1] { out.push(s.clone()) }
+        last = c.a1
+    }
+    for s in into[last..into.len()] { out.push(s.clone()) }
+    out
+}

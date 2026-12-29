@@ -1,0 +1,46 @@
+namespace meld.vc
+
+test "reading git's status" {
+    let items = parse(std.bytes.of_str(" M a b.txt\0R  new\0old\0?? n\0UU c\0AM x\0 D gone\0"))
+    assert [i.kind for i in items] == [.Modified, .Renamed, .Untracked, .Conflict, .Added, .Deleted]
+    assert items[0].path == "a b.txt" && !items[0].staged && items[0].unstaged
+    assert items[1].from == "old" && items[1].path == "new" && items[1].staged && !items[1].unstaged
+    assert items[4].staged && items[4].unstaged
+}
+
+test "staging, committing and reverting in a real repository" {
+    provide { std.sys.Host } {
+        let dir = std.path.join(std.sys.temp_dir(), "bloody-meld-test-git-${std.sys.Clock.now()}")
+        std.sys.Fs.make_dir_all(dir)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let run = ["init", "-q"]
+        let _ = git(dir, run)?
+        let _ = git(dir, ["config", "user.name", "Test"])?
+        let _ = git(dir, ["config", "user.email", "test@example.com"])?
+        let _ = git(dir, ["config", "commit.gpgsign", "false"])?
+        std.sys.write_text("$dir/*.txt", "one\n")?
+        std.sys.write_text("$dir/other.txt", "keep\n")?
+        let vc = Vc.open(dir)?
+        assert vc.items.len() == 2 && vc.items[0].kind is .Untracked
+        vc.stage(0)
+        assert vc.items[0].staged && !vc.items[1].staged
+        vc.unstage(0)
+        assert !vc.items[0].staged
+        vc.stage(0)
+        vc.stage(1)
+        vc.commit()
+        assert vc.items.len() == 2 && !vc.message.is_empty()
+        vc.comment = "first"
+        vc.commit()
+        assert vc.items.is_empty() && vc.comment.is_empty()
+        std.sys.write_text("$dir/*.txt", "two\n")?
+        std.sys.write_text("$dir/other.txt", "changed\n")?
+        vc.refresh()
+        let f = vc.compare(0)
+        f.start()
+        assert f.panes[0].text.lines[0] == "one" && f.panes[1].text.lines[0] == "two" && f.changes.len() == 1
+        vc.revert(0)
+        assert std.sys.Fs.read_text("$dir/*.txt")? == "one\n"
+        assert std.sys.Fs.read_text("$dir/other.txt")? == "changed\n"
+    }
+}

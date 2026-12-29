@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bloody Meld
+GenericName=Diff Viewer
+Comment=Compare and merge files and folders
+Exec=bloody-meld %F
+Terminal=false
+Categories=Development;
+Keywords=diff;merge;compare;git;

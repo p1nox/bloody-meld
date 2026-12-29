@@ -1,0 +1,178 @@
+/// The text of one pane: a list of lines, plus what it takes to write the file back unchanged.
+namespace meld.buffer
+
+@derive(Copy, Eq, Show)
+pub enum Eol { Lf, CrLf, Cr }
+
+@derive(Copy, Eq, Show)
+pub enum Encoding { Utf8, Utf8Bom, Latin1 }
+
+/// `lines` always has at least one entry; a file that ends in a newline has an empty last line.
+pub struct Text { pub lines: Vec<str>, pub eol: Eol = .Lf, pub encoding: Encoding = .Utf8 }
+
+/// A place in the text: a line and a byte offset in it, always between two characters.
+@derive(Copy, Eq, Ord, Show)
+pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+
+pub fn Text.empty() -> Text { Text { lines: [""] } }
+
+pub fn Eol.text(e: Eol) -> str {
+    match e { .Lf => "\n", .CrLf => "\r\n", .Cr => "\r" }
+}
+
+pub fn Eol.name(e: Eol) -> str {
+    match e { .Lf => "LF", .CrLf => "CRLF", .Cr => "CR" }
+}
+
+pub fn Encoding.name(e: Encoding) -> str {
+    match e { .Utf8 => "UTF-8", .Utf8Bom => "UTF-8 BOM", .Latin1 => "Latin-1" }
+}
+
+/// Splits a file into lines, or `.None` for a binary file. A file that mixes line endings is
+/// split at `\n` only and keeps its `\r`s in the text, so saving never rewrites them.
+pub fn decode(bytes: [u8]) -> Option<Text> {
+    if std.bytes.find_byte_opt(bytes, 0) is .Some(_) { return .None }
+    let bom = bytes.len() >= 3 && bytes[0] == 0xEFu8 && bytes[1] == 0xBBu8 && bytes[2] == 0xBFu8
+    let body = if bom { bytes[3..bytes.len()] } else { bytes }
+    let encoding: Encoding = if bom { .Utf8Bom } else { .Utf8 }
+    let text = std.text.from_utf8_slice(body) catch {
+        std.Malformed { .. } => {
+            encoding = .Latin1
+            latin1_to_str(bytes)
+        }
+    }
+    let crlf: u64 = 0
+    let lf: u64 = 0
+    let cr: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '\n' { if i > 0 && text.byte(i - 1) == '\r' { crlf += 1 } else { lf += 1 } }
+        if c == '\r' && (i + 1 == text.len() || text.byte(i + 1) != '\n') { cr += 1 }
+    }
+    let eol: Eol = if crlf > 0 && lf == 0 && cr == 0 { .CrLf } else if cr > 0 && lf == 0 && crlf == 0 { .Cr } else { .Lf }
+    .Some(Text { lines: text.split(eol.text()), eol, encoding })
+}
+
+/// The file's bytes, or `.None` when the text has a character its encoding can't hold.
+pub fn Text.encode(t: Text) -> Option<Vec<u8>> {
+    let out = std.bytes.Bytes.new()
+    if t.encoding is .Utf8Bom { out.push_bytes(b"\xEF\xBB\xBF") }
+    let eol = t.eol.text()
+    for i in 0..t.lines.len() {
+        if i > 0 { out.push_str(eol) }
+        if t.encoding is .Latin1 {
+            for c in t.lines[i].chars() {
+                let u: u32 = c
+                if u > 255 { return .None }
+                out.push_byte(u.to_u8())
+            }
+        } else {
+            out.push_str(t.lines[i])
+        }
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+priv fn latin1_to_str(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        if b < 128 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(0xC0u8 | (b >> 6))
+            out.push_byte(0x80u8 | (b & 0x3Fu8))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn next_char(s: str, at: u64) -> u64 {
+    if at >= s.len() { return s.len() }
+    std.text.next_grapheme(s, at)
+}
+
+pub fn prev_char(s: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    std.text.prev_grapheme(s, at)
+}
+
+/// Letters, digits, `_` and anything outside ASCII count as word characters.
+priv fn is_word(c: u8) -> bool {
+    c >= 128 || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// The run of word characters, or of other characters, around `at`.
+pub fn word_at(s: str, at: u64) -> (u64, u64) {
+    if s.is_empty() { return (0, 0) }
+    let i = std.num.min<u64>(at, s.len() - 1)
+    let word = is_word(s.byte(i))
+    let lo = i
+    let hi = i
+    while lo > 0 && is_word(s.byte(lo - 1)) == word { lo -= 1 }
+    while hi < s.len() && is_word(s.byte(hi)) == word { hi += 1 }
+    (lo, hi)
+}
+
+pub fn next_word(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && !is_word(s.byte(i)) { i += 1 }
+    while i < s.len() && is_word(s.byte(i)) { i += 1 }
+    i
+}
+
+pub fn prev_word(s: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && !is_word(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && is_word(s.byte(i - 1)) { i -= 1 }
+    i
+}
+
+/// `pos` moved to the nearest valid place in `lines`.
+pub fn clamp(lines: [str], pos: Pos) -> Pos {
+    let line = std.num.min<u64>(pos.line, lines.len() - 1)
+    Pos { line, col: lines[line].floor_char_boundary(std.num.min<u64>(pos.col, lines[line].len())) }
+}
+
+pub fn slice(lines: [str], from: Pos, to: Pos, eol: str) -> str {
+    if from.line == to.line { return lines[from.line][from.col..to.col].clone() }
+    let first = lines[from.line]
+    let out = first[from.col..first.len()].clone()
+    for i in from.line + 1..to.line {
+        out.push(eol)
+        out.push(lines[i])
+    }
+    out.push(eol)
+    out.push(lines[to.line][0..to.col])
+    out
+}
+
+/// The lines that replace `from.line..=to.line` when `text` takes the place of `from..to`, and
+/// where the caret lands. Any line ending in `text` starts a new line.
+pub fn replaced(lines: [str], from: Pos, to: Pos, text: str) -> (Vec<str>, Pos) {
+    let plain = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
+    let parts = plain.split("\n")
+    let n = parts.len()
+    let end = Pos { line: from.line + n - 1, col: parts[n - 1].len() + (if n == 1 { from.col } else { 0 }) }
+    let last = lines[to.line]
+    parts[n - 1].push(last[to.col..last.len()])
+    let head = lines[from.line][0..from.col].clone()
+    head.push(parts[0])
+    parts[0] = move head
+    (parts, end)
+}
+
+/// Replaces `count` lines at `at` with `with` and returns the lines it took out.
+pub fn splice(mut lines: Vec<str>, at: u64, count: u64, with: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let gone: Vec<str> = []
+    let old = std.mem.take(mut lines)
+    let i: u64 = 0
+    for l in move old {
+        if i == at { for w in with { out.push(w.clone()) } }
+        if i >= at && i < at + count { gone.push(move l) } else { out.push(move l) }
+        i += 1
+    }
+    if at >= i { for w in with { out.push(w.clone()) } }
+    lines = move out
+    gone
+}

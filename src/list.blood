@@ -1,0 +1,21 @@
+/// A scrolling table with one selected row, shared by the folder and version control views.
+namespace meld.list
+
+pub const ROW: f32 = 24.0
+
+@derive(Copy, Eq, Show)
+pub struct List { pub row: u64 = 0, pub scroll: f32 = 0.0 }
+
+pub fn List.clamp(mut l: List, rows: u64, page: f32) {
+    l.row = std.num.min<u64>(l.row, if rows == 0 { 0 } else { rows - 1 })
+    l.scroll = std.num.clamp<f32>(l.scroll, 0.0, std.num.max<f32>(rows.to_f32() * ROW - page, 0.0))
+}
+
+/// Selects a row and scrolls just enough to show it.
+pub fn List.select(mut l: List, row: u64, rows: u64, page: f32) {
+    l.row = row
+    l.clamp(rows, page)
+    let y = l.row.to_f32() * ROW
+    if y < l.scroll { l.scroll = y }
+    if y + ROW > l.scroll + page { l.scroll = y + ROW - page }
+}

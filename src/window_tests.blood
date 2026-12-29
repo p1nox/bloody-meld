@@ -1,0 +1,233 @@
+// Drives the real window code, drawing included, with clicks and keys.
+namespace meld.app
+
+/// The window's state, plus the messages it still has to deal with: a test's `on` can't touch
+/// files, so `Rig.settle` runs them.
+struct Held { app: App, inbox: Vec<Msg> = [], quit: bool = false }
+
+struct Rig { held: Held, scene: ui.Scene<Msg>, shell: ui.FakeShell = ui.FakeShell {} }
+
+priv fn show(h: Held, mut v: ui.View<Msg>) { meld.view.draw(h.app, mut v) }
+
+priv fn hold(mut h: Held, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.inbox.push(move m)
+    cmds
+}
+
+priv fn Rig.input(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    r.scene.input_with(mut r.held, ev, show, hold)
+    r.settle()
+}
+
+priv fn Rig.send(mut r: Rig, move m: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    r.held.inbox.push(move m)
+    r.settle()
+}
+
+priv fn Rig.settle(mut r: Rig) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let i: u64 = 0
+    let _ = r.scene.step_with(r.held, mut r.shell, ui.OutlineText {}, show)
+    while i < r.held.inbox.len() {
+        let cmds = ui.Cmds.new<Msg>()
+        let m = r.held.inbox[i].clone()
+        i += 1
+        r.held.app.on(move m, mut cmds)
+        r.scene.invalidate()
+        let _ = r.scene.step_with(r.held, mut r.shell, ui.OutlineText {}, show)
+        while move cmds.pop() is .Some(e) {
+            match move e {
+                .Send { msg } => r.held.inbox.push(move msg)
+                .Focus { key } => {
+                    r.scene.input_with(mut r.held, .Focus { id: key }, show, hold)
+                    let _ = r.scene.step_with(r.held, mut r.shell, ui.OutlineText {}, show)
+                }
+                .Quit => r.held.quit = true
+                _ => {}
+            }
+        }
+    }
+    r.held.inbox.clear()
+}
+
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } { r.input(.Key { key, mods }) }
+
+/// Presses the shortcut the window has for a command.
+priv fn Rig.press(mut r: Rig, cmd: Cmd) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    for (key, mods, c) in shortcuts() {
+        if c == cmd {
+            r.key(key, mods)
+            return
+        }
+    }
+}
+
+priv fn Rig.click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+priv fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let a = App { w: 1280.0, h: 820.0 }
+    if paths.len == 0 { a.tabs.push(Tab {}) } else { let _ = a.open(paths) }
+    a.layout()
+    let r = Rig { held: Held { app: move a }, scene: ui.Scene.open<Msg>(256, 1280.0, 820.0) }
+    r.send(.Tab { ix: 0 })
+    r
+}
+
+priv fn line(r: Rig, pane: u64, n: u64) -> str { r.held.app.tabs[r.held.app.cur].file.panes[pane].text.lines[n].clone() }
+
+/// A fresh folder in the system's temporary folder.
+priv fn fresh() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-window-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
+/// The top of the first line of text, and the middle of the strip between two panes.
+const TEXT_Y: f32 = 106.0
+const STRIP_X: f32 = 614.0
+
+test "clicking, typing, merging, undoing and saving in the window" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "one\ntwo\nthree\n")?
+        std.sys.write_text("$dir/b", "one\n2\nthree\n")?
+        let r = rig(["$dir/a", "$dir/b"])
+        let lh = r.held.app.tabs[0].file.line_h
+        // The end of the first line on the left.
+        r.click(400.0, TEXT_Y + lh * 0.5)
+        r.input(.Commit { text: "!" })
+        assert line(r, 0, 0) == "one!"
+        r.key(.Backspace, ui.Mods {})
+        r.key(.Space, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert line(r, 0, 0) == "one " && line(r, 0, 1) == ""
+        for _ in 0..4u64 { r.press(.Undo) }
+        assert line(r, 0, 0) == "one" && line(r, 0, 1) == "two" && !r.held.app.tabs[0].file.modified()
+        // The arrow at the left edge of the strip pushes right; the one at the other edge, left.
+        r.click(STRIP_X + 8.0, TEXT_Y + lh + 8.0)
+        assert line(r, 1, 1) == "two" && r.held.app.tabs[0].file.changes.is_empty()
+        r.press(.Undo)
+        assert line(r, 1, 1) == "2"
+        r.click(STRIP_X + 44.0, TEXT_Y + lh + 8.0)
+        assert line(r, 0, 1) == "2"
+        r.press(.Save)
+        assert std.sys.Fs.read_text("$dir/a")? == "one\ntwo\nthree\n"
+        r.click(400.0, TEXT_Y + lh * 0.5)
+        r.press(.Save)
+        assert std.sys.Fs.read_text("$dir/a")? == "one\n2\nthree\n"
+        // Dragging selects, and the shortcut moves the change.
+        r.input(.Down { x: 560.0, y: TEXT_Y + lh * 0.5 })
+        r.input(.Move { x: 560.0, y: TEXT_Y + lh * 1.5 })
+        r.input(.Up { x: 560.0, y: TEXT_Y + lh * 1.5 })
+        r.press(.Copy)
+        assert r.held.app.copied == .Some("\n2")
+    }
+}
+
+test "unsaved work is never dropped without asking" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "one\n")?
+        std.sys.write_text("$dir/b", "two\n")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.press(.NextChange)
+        r.press(.PushRight)
+        assert line(r, 1, 0) == "one"
+        r.press(.CloseTab)
+        assert r.held.app.modal is .Confirm { act: .CloseTab { tab: 0 }, title: _, body: _, yes: _, can_save: true }
+        // Keys can't reach the text behind the dialog; Escape goes back to it.
+        r.press(.Undo)
+        assert line(r, 1, 0) == "one"
+        r.key(.Escape, ui.Mods {})
+        assert r.held.app.modal is .None && r.held.app.tabs[0].file.modified()
+        r.press(.Quit)
+        assert !r.held.quit
+        r.send(.SaveFirst)
+        assert r.held.quit
+        assert std.sys.Fs.read_text("$dir/b")? == "one\n" && !r.held.app.tabs[0].file.modified()
+        r.press(.Undo)
+        r.press(.CloseTab)
+        r.send(.Submit)
+        assert r.held.app.tabs.len() == 1 && r.held.app.tabs[0].kind is .New
+        assert std.sys.Fs.read_text("$dir/b")? == "one\n"
+    }
+}
+
+test "saving under a name that exists asks first" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/there", "keep")?
+        let r = rig([])
+        r.send(.CompareBlank)
+        r.input(.Commit { text: "hello" })
+        assert line(r, 0, 0) == "hello"
+        r.press(.Save)
+        assert r.held.app.modal is .Path { pane: 0 }
+        r.send(.Edit { field: .Input, text: "$dir/there" })
+        r.send(.Submit)
+        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _ }, title: _, body: _, yes: _, can_save: _ }
+        assert std.sys.Fs.read_text("$dir/there")? == "keep"
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/there")? == "hello"
+    }
+}
+
+test "finding, and moving around the start screen" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "x needle\ny\nneedle\n")?
+        std.sys.write_text("$dir/b", "x needle\ny\n")?
+        let r = rig([])
+        // The first field has the keys from the start.
+        r.input(.Commit { text: "$dir/a" })
+        assert r.held.app.tabs[0].paths[0] == "$dir/a"
+        r.send(.Compare)
+        assert r.held.app.tabs[0].kind is .New && !r.held.app.tabs[0].message.is_empty()
+        r.send(.Edit { field: .Path2, text: "$dir/b" })
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.tabs.len() == 1 && r.held.app.tabs[0].kind is .File
+        r.press(.Find)
+        r.input(.Commit { text: "needle" })
+        assert r.held.app.tabs[0].file.query == "needle"
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.tabs[0].file.selected_text() == "needle"
+        r.key(.Escape, ui.Mods {})
+        assert !r.held.app.finding
+        r.press(.GoToLine)
+        r.send(.Edit { field: .Input, text: "2" })
+        r.send(.Submit)
+        assert r.held.app.tabs[0].file.panes[0].caret == meld.buffer.Pos { line: 1, col: 0 }
+    }
+}
+
+test "a folder comparison opens files, and copying over one asks first" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        std.sys.Fs.make_dir_all("$dir/a")?
+        std.sys.Fs.make_dir_all("$dir/b")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a/f", "one\n")?
+        std.sys.write_text("$dir/b/f", "two\n")?
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.press(.PushRight)
+        assert r.held.app.modal is .Confirm { act: .Transfer { node: _, from: 0, to: 1 }, title: _, body: _, yes: _, can_save: _ }
+        r.key(.Escape, ui.Mods {})
+        assert std.sys.Fs.read_text("$dir/b/f")? == "two\n"
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.tabs.len() == 2 && r.held.app.cur == 1 && line(r, 1, 0) == "two"
+        // Saving there shows up when going back to the folders.
+        r.press(.PushRight)
+        r.press(.NextPane)
+        r.press(.Save)
+        r.press(.PrevTab)
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert r.held.app.tabs[0].dir.nodes[0].state is .Same
+    }
+}

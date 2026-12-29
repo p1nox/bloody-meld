@@ -1,0 +1,147 @@
+namespace meld.filediff
+
+priv fn pane(text: str) -> Pane { Pane { text: meld.buffer.Text { lines: text.split("\n") } } }
+
+priv fn two(a: str, b: str) -> FileDiff { started(FileDiff.new([pane(a), pane(b)])) }
+
+priv fn started(move f: FileDiff) -> FileDiff {
+    f.start()
+    f
+}
+
+priv fn text(f: FileDiff, p: u64) -> str { std.text.join(f.panes[p].text.lines, "\n") }
+
+test "typing is one undo step, and undo returns to the saved text" {
+    let f = two("one\ntwo", "one\ntwo")
+    f.focus = 0
+    f.place(0, meld.buffer.Pos { line: 0, col: 3 }, false)
+    f.insert("!")
+    assert f.modified()
+    f.insert("?")
+    f.insert("\n")
+    assert text(f, 0) == "one!?\n\ntwo" && f.changes.len() == 1
+    f.step_history(true)
+    assert text(f, 0) == "one!?\ntwo"
+    f.step_history(true)
+    assert text(f, 0) == "one\ntwo" && !f.modified() && f.changes.is_empty()
+    f.step_history(false)
+    f.step_history(false)
+    assert text(f, 0) == "one!?\n\ntwo" && !f.can_redo()
+}
+
+test "pushing a change makes the panes agree and can be undone" {
+    let f = two("a\nX\nc", "a\nb\nc\nd")
+    assert f.changes.len() == 2
+    f.push(0, 0, 1, .Replace)
+    assert text(f, 1) == "a\nX\nc\nd"
+    f.push(0, 1, 0, .Delete)
+    assert text(f, 1) == "a\nX\nc" && f.changes.is_empty()
+    f.step_history(true)
+    f.step_history(true)
+    assert text(f, 1) == "a\nb\nc\nd" && !f.modified()
+    f.push(0, 0, 1, .CopyAbove)
+    assert text(f, 1) == "a\nX\nb\nc\nd"
+}
+
+test "emptying a pane leaves one empty line" {
+    let f = two("", "a\nb")
+    f.select_all()
+    f.erase(.Char, false)
+    f.push(0, 0, 1, .Replace)
+    assert f.panes[1].text.lines == [""]
+    assert f.changes.is_empty()
+}
+
+test "a three-way merge starts at the conflict and keeps it for the user" {
+    let f = started(FileDiff.new([pane("a\nL\nc\nd"), pane("a\nb\nc\nd"), pane("a\nR\nc\nd\ne")]))
+    assert f.focus == 1 && f.conflicts() == 1 && f.current() == .Some(0)
+    f.merge_all()
+    assert text(f, 1) == "a\nb\nc\nd\ne" && f.conflicts() == 1
+    f.push(0, 2, 1, .Replace)
+    assert text(f, 1) == "a\nR\nc\nd\ne" && f.conflicts() == 0
+}
+
+test "moving between changes" {
+    let f = two("1\nA\n3\n4\nB\n6", "1\n2\n3\n4\n5\n6")
+    f.go_to_line(0)
+    assert f.neighbour(true, false) == .Some(0) && f.neighbour(false, false) is .None
+    f.go_to(0)
+    assert f.neighbour(true, false) == .Some(1) && f.neighbour(true, true) is .None
+    f.go_to(1)
+    assert f.neighbour(true, false) is .None && f.neighbour(false, false) == .Some(0)
+}
+
+test "find wraps both ways and replace all counts" {
+    let f = two("Foo bar\nfoo foo", "x")
+    f.focus = 0
+    f.go_to_line(0)
+    f.query = "foo"
+    f.find(true)
+    assert f.selected_text() == "Foo"
+    f.find(true)
+    f.find(true)
+    assert f.panes[0].caret == meld.buffer.Pos { line: 1, col: 7 }
+    f.find(true)
+    assert f.selected_text() == "Foo"
+    f.find(false)
+    assert f.panes[0].caret == meld.buffer.Pos { line: 1, col: 7 }
+    f.replacement = "foofoo"
+    f.replace_all()
+    assert text(f, 0) == "foofoo bar\nfoofoo foofoo" && f.message == "Replaced 3"
+    f.query = "nope"
+    f.find(true)
+    assert !f.message.is_empty()
+}
+
+test "scrolling one pane keeps matching lines level" {
+    let a: Vec<str> = []
+    let b: Vec<str> = []
+    for i in 0..200u64 {
+        a.push("$i")
+        if i == 50 { for k in 0..40u64 { b.push("new $k") } }
+        b.push("$i")
+    }
+    let f = two(std.text.join(a, "\n"), std.text.join(b, "\n"))
+    f.page = 180.0
+    f.scroll_to(0, 100.0 * f.line_h)
+    assert f.panes[1].scroll == 140.0 * f.line_h
+    f.scroll_to(0, 0.0)
+    assert f.panes[1].scroll == 0.0
+    f.scroll_to(0, 1.0e9)
+    assert f.panes[1].scroll == 230.0 * f.line_h
+}
+
+test "saving writes the target, and never over a file that changed underneath" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", "one\r\ntwo\r\n")?
+        std.sys.write_text("/b", "one\r\n")?
+        let f = started(FileDiff.open(["/a", "/b"]))
+        f.push(0, 0, 1, .Replace)
+        std.sys.write_text("/b", "someone else")?
+        assert f.save(1, false) == .ChangedOnDisk
+        assert std.sys.Fs.read_text("/b")? == "someone else"
+        assert f.save(1, true) == .Done && !f.modified()
+        assert std.sys.Fs.read_text("/b")? == "one\r\ntwo\r\n"
+        f.set_output("/out")
+        assert f.modified() && f.save(1, false) == .Done
+        assert std.sys.Fs.read_text("/out")? == "one\r\ntwo\r\n"
+    }
+}
+
+test "files that can't be shown are locked, blank panes ask for a path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/bin", [0u8, 1u8])?
+        let f = started(FileDiff.open(["/bin", "/missing"]))
+        f.focus = 0
+        f.insert("x")
+        assert !f.modified() && !f.message.is_empty()
+        assert f.save(0, false) == .Failed
+        assert !f.panes[1].problem.is_empty()
+        let g = started(FileDiff.open(["", ""]))
+        g.focus = 0
+        g.insert("hi")
+        assert g.save(0, false) == .NeedsPath
+        g.save_as(0, "/new")
+        assert g.save(0, false) == .Done && std.sys.Fs.read_text("/new")? == "hi"
+    }
+}

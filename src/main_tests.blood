@@ -1,0 +1,22 @@
+namespace meld
+
+test "used as a merge tool: merges what it can, keeps the conflict, saves to the output" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-merge-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "1\n2\n3\n4\n5\n6\n7\n")?
+        std.sys.write_text("$dir/ours", "1\nours\n3\n4\n5\n6\n7\n")?
+        std.sys.write_text("$dir/theirs", "1\ntheirs\n3\n4\n5\nsix\n7\n")?
+        std.sys.write_text("$dir/merged", "<<<<<<< markers\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/merged", "-L", "Mine"])?
+        let a = start(args)
+        let t = a.cur
+        assert a.tabs[t].file.panes[0].name() == "Mine" && a.tabs[t].file.panes[1].name() == "$dir/merged"
+        assert a.tabs[t].file.conflicts() == 1 && a.tabs[t].file.current() == .Some(0) && a.tabs[t].file.modified()
+        a.tabs[t].file.push(0, 0, 1, .Replace)
+        assert a.tabs[t].file.save(1, false) is .Done
+        assert std.sys.Fs.read_text("$dir/merged")? == "1\nours\n3\n4\n5\nsix\n7\n"
+        assert std.sys.Fs.read_text("$dir/base")? == "1\n2\n3\n4\n5\n6\n7\n"
+    }
+}

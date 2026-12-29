@@ -1,0 +1,282 @@
+/// Which lines differ between two or three panes, and how to merge them.
+/// The three-way logic is ported from Meld's `matchers/diffutil.py` and `matchers/merge.py`.
+namespace meld.chunks
+
+@derive(Copy, Eq, Show)
+pub enum Tag { Replace, Insert, Delete, Conflict }
+
+/// One differing region. `a` is the line range in the pane it is seen from, `b` in the other pane.
+@derive(Copy, Eq, Show)
+pub struct Chunk { pub tag: Tag, pub a0: u64, pub a1: u64, pub b0: u64, pub b1: u64 }
+
+/// One step of a comparison. Chunks are seen from pane 1, the only pane every comparison has in
+/// the middle: `left` pairs it with pane 0 and `right` with pane 2.
+@derive(Copy, Eq, Show)
+pub struct Change { pub left: Option<Chunk> = .None, pub right: Option<Chunk> = .None }
+
+/// Part of one line, in bytes.
+@derive(Copy, Eq, Show)
+pub struct Span { pub line: u64, pub from: u64, pub to: u64 }
+
+pub fn Chunk.flip(c: Chunk) -> Chunk {
+    let tag: Tag = match c.tag { .Insert => .Delete, .Delete => .Insert, _ => c.tag }
+    Chunk { tag, a0: c.b0, a1: c.b1, b0: c.a0, b1: c.a1 }
+}
+
+pub fn Change.is_conflict(c: Change) -> bool {
+    (c.left is .Some(l) && l.tag is .Conflict) || (c.right is .Some(r) && r.tag is .Conflict)
+}
+
+/// The chunk between panes `from` and `to`, one of which is pane 1, seen from `from`.
+pub fn Change.between(c: Change, from: u64, to: u64) -> Option<Chunk> {
+    let side = if from == 0 || to == 0 { c.left } else { c.right }
+    if from == 1 { return side }
+    if side is .Some(s) { .Some(s.flip()) } else { .None }
+}
+
+/// The lines of `pane` this change covers.
+pub fn Change.range(c: Change, pane: u64) -> Option<(u64, u64)> {
+    let chunk = if pane == 1 { if c.left is .Some(_) { c.left } else { c.right } } else { c.between(pane, 1) }
+    if chunk is .Some(k) { .Some((k.a0, k.a1)) } else { .None }
+}
+
+pub fn between(changes: [Change], from: u64, to: u64) -> Vec<Chunk> {
+    let out: Vec<Chunk> = []
+    for c in changes { if c.between(from, to) is .Some(k) { out.push(k) } }
+    out
+}
+
+/// `lines` as bytes with every line ended, so line N of the bytes is always `lines[N]`.
+priv fn joined(lines: [str]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for l in lines {
+        out.push_str(l)
+        out.push_byte('\n')
+    }
+    out
+}
+
+priv fn pair(a: [str], b: [str], opts: diff.Options) -> Vec<Chunk> {
+    let edits = diff.compare(joined(a), joined(b), opts, 0).edits
+    let out: Vec<Chunk> = []
+    let open: Option<Chunk> = .None
+    for e in edits {
+        if e.op is .Equal {
+            if open is .Some(c) { out.push(c) }
+            open = .None
+            continue
+        }
+        let c = open ?? Chunk { tag: .Replace, a0: e.a_start, a1: e.a_start, b0: e.b_start, b1: e.b_start }
+        c.a1 = e.a_start + e.a_len
+        c.b1 = e.b_start + e.b_len
+        c.tag = if c.a0 == c.a1 { .Insert } else if c.b0 == c.b1 { .Delete } else { .Replace }
+        open = .Some(c)
+    }
+    if open is .Some(c) { out.push(c) }
+    out
+}
+
+/// Compares pane 1 (`mid`) with pane 0 and, in a three-way comparison, with pane 2.
+pub fn compare(left: [str], mid: [str], right: [str], three: bool, opts: diff.Options) -> Vec<Change> {
+    let l = pair(mid, left, opts)
+    let all: Vec<Change> = []
+    if three {
+        all = merge(l, pair(mid, right, opts), left, right, opts)
+    } else {
+        for c in l { all.push(Change { left: .Some(c) }) }
+    }
+    if !opts.ignore_blank { return all }
+    let out: Vec<Change> = []
+    for c in all {
+        let kept = Change {
+            left: if c.left is .Some(k) { without_blanks(k, mid, left) } else { .None }
+            right: if c.right is .Some(k) { without_blanks(k, mid, right) } else { .None }
+        }
+        if kept.left is .Some(_) || kept.right is .Some(_) { out.push(kept) }
+    }
+    out
+}
+
+priv fn trim_blank(lines: [str], from: u64, to: u64) -> (u64, u64) {
+    let lo = from
+    let hi = to
+    while lo < hi && lines[lo].trim().is_empty() { lo += 1 }
+    while lo < hi && lines[hi - 1].trim().is_empty() { hi -= 1 }
+    (lo, hi)
+}
+
+priv fn without_blanks(c: Chunk, a: [str], b: [str]) -> Option<Chunk> {
+    let (a0, a1) = trim_blank(a, c.a0, c.a1)
+    let (b0, b1) = trim_blank(b, c.b0, c.b1)
+    if a0 == a1 && b0 == b1 { return .None }
+    let tag: Tag = if !(c.tag is .Replace) { c.tag } else if a0 == a1 { .Insert } else if b0 == b1 { .Delete } else { .Replace }
+    .Some(Chunk { tag, a0, a1, b0, b1 })
+}
+
+/// Joins the changes on either side of the middle pane wherever they touch the same lines.
+priv fn merge(l: [Chunk], r: [Chunk], left: [str], right: [str], opts: diff.Options) -> Vec<Change> {
+    let out: Vec<Change> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < l.len() || j < r.len() {
+        let from_right = if i == l.len() { true } else if j == r.len() { false } else if l[i].a0 != r[j].a0 {
+            l[i].a0 > r[j].a0
+        } else {
+            !(l[i].tag is .Insert) && r[j].tag is .Insert
+        }
+        let i0 = i
+        let j0 = j
+        let first = if from_right { r[j] } else { l[i] }
+        if from_right { j += 1 } else { i += 1 }
+        let mark = first.a1
+        let mark_right = from_right
+        while (if mark_right { i < l.len() } else { j < r.len() }) {
+            let other = if mark_right { l[i] } else { r[j] }
+            if mark < other.a0 { break }
+            if mark == other.a0 && !(first.tag is .Insert && other.tag is .Insert) { break }
+            if mark_right { i += 1 } else { j += 1 }
+            if mark < other.a1 {
+                mark_right = !mark_right
+                mark = other.a1
+            }
+        }
+        if i == i0 {
+            out.push(Change { right: .Some(r[j0]) })
+        } else if j == j0 {
+            out.push(Change { left: .Some(l[i0]) })
+        } else {
+            out.push(overlap(l[i0..i], r[j0..j], left, right, opts))
+        }
+    }
+    out
+}
+
+/// Both sides changed the same lines: a conflict, unless they made the same change.
+priv fn overlap(l: [Chunk], r: [Chunk], left: [str], right: [str], opts: diff.Options) -> Change {
+    let ll = l[l.len() - 1]
+    let rl = r[r.len() - 1]
+    let a0 = std.num.min<u64>(l[0].a0, r[0].a0)
+    let a1 = std.num.max<u64>(ll.a1, rl.a1)
+    let l0 = l[0].b0 - (l[0].a0 - a0)
+    let l1 = ll.b1 + (a1 - ll.a1)
+    let r0 = r[0].b0 - (r[0].a0 - a0)
+    let r1 = rl.b1 + (a1 - rl.a1)
+    let same = l1 - l0 == r1 - r0 && diff.same_lines(joined(left[l0..l1]), joined(right[r0..r1]), opts)
+    let tag: Tag = if !same { .Conflict } else if a0 == a1 { .Insert } else if l0 == l1 { .Delete } else { .Replace }
+    Change {
+        left: .Some(Chunk { tag, a0, a1, b0: l0, b1: l1 })
+        right: .Some(Chunk { tag, a0, a1, b0: r0, b1: r1 })
+    }
+}
+
+/// The middle pane with every non-conflicting change from both sides. Conflicts keep its own lines.
+pub fn merge_all(changes: [Change], left: [str], mid: [str], right: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let last: u64 = 0
+    for c in changes {
+        if c.is_conflict() { continue }
+        let on_left = c.left is .Some(_)
+        let .Some(k) = (if on_left { c.left } else { c.right }) else { continue }
+        for s in mid[last..k.a0] { out.push(s.clone()) }
+        if on_left {
+            for s in left[k.b0..k.b1] { out.push(s.clone()) }
+        } else {
+            for s in right[k.b0..k.b1] { out.push(s.clone()) }
+        }
+        last = k.a1
+    }
+    for s in mid[last..mid.len()] { out.push(s.clone()) }
+    out
+}
+
+/// The position in the other pane that lines up with `line` in this one. Both may be fractions
+/// of a line, which keeps linked scrolling smooth.
+pub fn matching_line(chunks: [Chunk], line: f32, lines: u64, other_lines: u64) -> f32 {
+    let a0: u64 = 0
+    let a1 = lines
+    let b0: u64 = 0
+    let b1 = other_lines
+    for c in chunks {
+        if c.a0.to_f32() >= line {
+            a1 = c.a0
+            b1 = c.b0
+            break
+        }
+        if c.a1.to_f32() >= line {
+            a0 = c.a0
+            a1 = c.a1
+            b0 = c.b0
+            b1 = c.b1
+            break
+        }
+        a0 = c.a1
+        b0 = c.b1
+    }
+    let height = std.num.max<u64>(a1 - a0, 1).to_f32()
+    b0.to_f32() + (line - a0.to_f32()) / height * (b1 - b0).to_f32()
+}
+
+/// Above this many bytes a chunk is shown without marking the characters that changed.
+priv const INLINE_LIMIT: u64 = 20_000
+/// Matches shorter than this inside a changed line are noise, as in Meld.
+priv const INLINE_MIN: u64 = 3
+
+/// One character per line, so the line matcher compares characters. A newline becomes an empty line.
+priv fn spelled(lines: [str]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for k in 0..lines.len() {
+        if k > 0 { out.push_byte('\n') }
+        let l = lines[k]
+        let i: u64 = 0
+        while i < l.len() {
+            let e = meld.buffer.next_char(l, i)
+            out.push_str(l[i..e])
+            out.push_byte('\n')
+            i = e
+        }
+    }
+    out
+}
+
+/// Turns ranges of characters into spans of lines.
+priv fn spans(lines: [str], marks: [(u64, u64)]) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let m: u64 = 0
+    let at: u64 = 0
+    for k in 0..lines.len() {
+        let l = lines[k]
+        let i: u64 = 0
+        let open: Option<u64> = .None
+        while i < l.len() {
+            while m < marks.len() && marks[m].1 <= at { m += 1 }
+            let on = m < marks.len() && marks[m].0 <= at
+            if on && open is .None { open = .Some(i) }
+            if !on && open is .Some(from) {
+                out.push(Span { line: k, from, to: i })
+                open = .None
+            }
+            i = meld.buffer.next_char(l, i)
+            at += 1
+        }
+        if open is .Some(from) { out.push(Span { line: k, from, to: l.len() }) }
+        at += 1
+    }
+    out
+}
+
+/// The characters that differ between two versions of a chunk, one list per side.
+pub fn inline(a: [str], b: [str]) -> (Vec<Span>, Vec<Span>) {
+    let x = spelled(a)
+    let y = spelled(b)
+    if x.len() + y.len() > INLINE_LIMIT { return ([], []) }
+    let edits = diff.compare(x, y, diff.Options {}, 0).edits
+    let ma: Vec<(u64, u64)> = []
+    let mb: Vec<(u64, u64)> = []
+    for i in 0..edits.len() {
+        let e = edits[i]
+        if e.op is .Equal && (e.a_len >= INLINE_MIN || i == 0 || i + 1 == edits.len()) { continue }
+        if e.a_len > 0 { ma.push((e.a_start, e.a_start + e.a_len)) }
+        if e.b_len > 0 { mb.push((e.b_start, e.b_start + e.b_len)) }
+    }
+    (spans(a, ma), spans(b, mb))
+}

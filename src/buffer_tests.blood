@@ -1,0 +1,44 @@
+namespace meld.buffer
+
+priv fn text(bytes: [u8]) -> Text { decode(bytes) ?? Text.empty() }
+
+test "line endings and encodings are detected" {
+    assert text(b"a\nb\n").eol == .Lf
+    assert text(b"a\r\nb").eol == .CrLf
+    assert text(b"a\rb").eol == .Cr
+    assert text(b"a\r\nb\nc").lines == ["a\r", "b", "c"]
+    assert text(b"\xEF\xBB\xBFhi").encoding == .Utf8Bom
+    assert text(b"caf\xE9").lines == ["café"]
+    assert decode(b"a\x00b") is .None
+}
+
+test "saving an untouched file writes the same bytes" (seed: u64, mut random: std.Tape) {
+    let pool = b"ab\n\r\n\r\xC3\xA9\xE9\xEF\xBB\xBF "
+    let bytes: Vec<u8> = []
+    for _i in 0..random.pick(24) { bytes.push(pool[random.pick(pool.len())]) }
+    let .Some(t) = decode(bytes) else { return }
+    assert t.encode() == .Some(bytes)
+}
+
+test "text the encoding can't hold is refused" {
+    let t = Text { lines: ["€"], encoding: .Latin1 }
+    assert t.encode() is .None
+}
+
+test "replacing a range splits and joins lines" {
+    let lines: Vec<str> = ["hello", "world"]
+    let (joined, at) = replaced(lines, Pos { line: 0, col: 4 }, Pos { line: 1, col: 1 }, "")
+    assert joined == ["hellorld"] && at == Pos { line: 0, col: 4 }
+    let (split, end) = replaced(lines, Pos { line: 0, col: 2 }, Pos { line: 0, col: 2 }, "1\r\n2")
+    assert split == ["he1", "2llo"] && end == Pos { line: 1, col: 1 }
+    let gone = splice(mut lines, 0, 1, split)
+    assert gone == ["hello"] && lines == ["he1", "2llo", "world"]
+    let _ = splice(mut lines, 3, 0, ["end"])
+    assert lines.len() == 4 && lines[3] == "end"
+}
+
+test "words and characters" {
+    assert word_at("foo bar", 5) == (4, 7)
+    assert next_word("foo  bar", 3) == 8 && prev_word("foo  bar", 5) == 0
+    assert next_char("éa", 0) == 2 && prev_char("éa", 2) == 0
+}

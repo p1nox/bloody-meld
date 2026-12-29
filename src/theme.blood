@@ -1,0 +1,50 @@
+/// The colours of Meld's light and dark styles.
+namespace meld.theme
+
+pub struct Palette {
+    pub ui: ui.Theme
+    pub kit: ui.tokens.Theme
+    pub gutter: ui.Color
+    pub dim: ui.Color
+    pub insert: ui.Color
+    pub insert_line: ui.Color
+    pub replace: ui.Color
+    pub replace_line: ui.Color
+    pub conflict: ui.Color
+    pub conflict_line: ui.Color
+    pub inline: ui.Color
+    pub caret_line: ui.Color
+    pub selection: ui.Color
+    pub found: ui.Color
+    pub new_ink: ui.Color
+    pub changed_ink: ui.Color
+    pub error_ink: ui.Color
+}
+
+priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        let t = ui.Theme.dark()
+        Palette {
+            gutter: t.surface, dim: t.muted, ui: move t, kit: .Dark
+            insert: rgb(0x123806), insert_line: rgb(0x2f6b1c)
+            replace: rgb(0x003266), replace_line: rgb(0x0053a6)
+            conflict: rgb(0x7a2a28), conflict_line: rgb(0xac3b39)
+            inline: rgb(0x24527e), caret_line: ui.Color.from_rgb(0xffff00, 0.015)
+            selection: ui.Color.from_rgb(0x5b9dff, 0.16), found: ui.Color.from_rgb(0xffb000, 0.45)
+            new_ink: rgb(0xa5ff4c), changed_ink: rgb(0x65b2ff), error_ink: rgb(0xff7b78)
+        }
+    } else {
+        let t = ui.Theme.light()
+        Palette {
+            gutter: t.surface, dim: t.muted, ui: move t, kit: .Light
+            insert: rgb(0xd0ffa3), insert_line: rgb(0xa5ff4c)
+            replace: rgb(0xbdddff), replace_line: rgb(0x65b2ff)
+            conflict: rgb(0xffa5a3), conflict_line: rgb(0xff4f4c)
+            inline: rgb(0x8ac2ff), caret_line: ui.Color.from_rgb(0xffff00, 0.25)
+            selection: ui.Color.from_rgb(0x2f7dff, 0.35), found: ui.Color.from_rgb(0xffb000, 0.55)
+            new_ink: rgb(0x207000), changed_ink: rgb(0x004fb0), error_ink: rgb(0xb01815)
+        }
+    }
+}
