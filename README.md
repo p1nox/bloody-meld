@@ -5,9 +5,12 @@ A visual diff and merge tool for macOS and Linux. It is a rewrite of
 one native program, with no Python or GTK to install.
 
 - Compare two or three files side by side, edit them in place, and push changes across with a click.
+  With syntax colours, line wrapping, search with regular expressions, and filters for what to ignore.
 - Merge three ways. Changes that don't conflict merge by themselves; conflicts wait for you.
-- Compare two or three folders, and copy files between them.
-- See what changed in a Git working copy; stage, commit and revert.
+- Compare two or three folders or archives, and copy files between them.
+- Compare pictures.
+- See what changed in a Git working copy; stage, commit, revert, pull and push. Mercurial, Subversion,
+  Bazaar, Darcs and CVS work too.
 
 ## Build
 
@@ -40,6 +43,7 @@ bloody-meld old.txt new.txt                # two files
 bloody-meld mine.txt base.txt theirs.txt   # three files; merge into the middle one
 bloody-meld folder1 folder2                # folders
 bloody-meld .                              # what changed in this Git working copy
+bloody-meld --newtab old.txt new.txt       # in the window that is already open, without waiting for it
 bloody-meld --help                         # everything else
 ```
 
@@ -65,13 +69,19 @@ On macOS, use ⌘ for Ctrl and ⌃⌘ for Alt.
 | Ctrl+K, Ctrl+J | Next, previous conflict |
 | Alt+Left, Alt+Right | Push the change left or right; in folders, copy the file |
 | Alt+Shift+Right, Alt+Shift+Left | Pull the change from the left or right |
-| Alt+Delete | Delete the change; in folders, move to the trash |
+| Alt+[, Alt+; | Copy the change above or below the one on the left |
+| Alt+], Alt+' | Copy the change above or below the one on the right |
+| Alt+\ | Swap the sides |
+| Alt+Delete | Delete the change; in folders, move to the trash; in version control, revert |
 | Alt+PageDown, Alt+PageUp | Next, previous pane |
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Shift+L | Save, save as, save all |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | Ctrl+F, Ctrl+G, Ctrl+Shift+G | Find, next match, previous match |
 | Ctrl+I | Go to line |
 | Ctrl+R | Reload |
+| Ctrl+M (⇧⌘M on macOS) | Commit |
+| Ctrl+Shift+O | Open in another program |
+| Ctrl+comma, F1, F10 | Preferences, all shortcuts, menu |
 | Ctrl+T, Ctrl+W, Ctrl+PageDown, Ctrl+PageUp | New tab, close tab, next tab, previous tab |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Text size |
 
@@ -80,11 +90,14 @@ it above the other side's lines.
 
 ## Not here yet
 
-These are in Meld but not in Bloody Meld: version control other than Git, Git push and pull, syntax
-highlighting, picture comparison, custom text and file filters, regular expressions in search, manual
-sync points, saved comparisons, UTF-16 files, saved preferences and translations.
+- **Windows.** Bloody Meld runs on macOS and Linux only.
+- **From Meld:** dropping files on the window, and translations.
 
-On Linux, type or paste paths into the start screen: the window library has file dialogs on macOS only.
+The [checklist](docs/parity.md) compares every feature with Meld's, and the [plan](docs/plan.md) has
+what comes next.
+
+On Linux, install `zenity` or `kdialog` to choose files in a dialog. Without them you can type or
+paste paths.
 
 ## Licence
 
