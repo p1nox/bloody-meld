@@ -1,21 +1,84 @@
-/// A scrolling table with one selected row, shared by the folder and version control views.
+/// A scrolling table with selected rows, shared by the folder and version control views.
 namespace meld.list
 
 pub const ROW: f32 = 24.0
 
+@derive(Eq, Show)
+pub struct List {
+    /// The row the keys act from.
+    pub row: u64 = 0
+    pub scroll: f32 = 0.0
+    /// Other rows selected along with it.
+    pub more: Vec<u64> = []
+    /// Where a selection made with Shift starts.
+    from: u64 = 0
+}
+
+/// How a click or an arrow key changes the selection: on its own, with Shift, or with Ctrl.
 @derive(Copy, Eq, Show)
-pub struct List { pub row: u64 = 0, pub scroll: f32 = 0.0 }
+pub enum Pick { One, Range, Toggle }
 
 pub fn List.clamp(mut l: List, rows: u64, page: f32) {
     l.row = std.num.min<u64>(l.row, if rows == 0 { 0 } else { rows - 1 })
+    l.more.retain { r => r < rows }
     l.scroll = std.num.clamp<f32>(l.scroll, 0.0, std.num.max<f32>(rows.to_f32() * ROW - page, 0.0))
 }
 
 /// Selects a row and scrolls just enough to show it.
-pub fn List.select(mut l: List, row: u64, rows: u64, page: f32) {
-    l.row = row
+pub fn List.select(mut l: List, row: u64, pick: Pick, rows: u64, page: f32) {
+    if rows == 0 { return }
+    let to = std.num.min<u64>(row, rows - 1)
+    match pick {
+        .One => {
+            l.more.clear()
+            l.from = to
+            l.row = to
+        }
+        .Range => {
+            l.more = [r for r in std.num.min<u64>(l.from, to)..std.num.max<u64>(l.from, to) + 1 if r != to]
+            l.row = to
+        }
+        .Toggle => {
+            let old = l.row
+            l.from = to
+            if l.more.contains(to) {
+                l.more.retain { r => r != to }
+            } else if to == old {
+                // The last selected row stays selected.
+                if (try l.more.pop()).ok() is .Some(r) { l.row = r }
+            } else {
+                l.more.push(old)
+                l.row = to
+            }
+        }
+    }
     l.clamp(rows, page)
     let y = l.row.to_f32() * ROW
     if y < l.scroll { l.scroll = y }
     if y + ROW > l.scroll + page { l.scroll = y + ROW - page }
+}
+
+pub fn List.has(l: List, row: u64) -> bool { l.row == row || l.more.contains(row) }
+
+/// Every selected row, top to bottom.
+pub fn List.selected(l: List) -> Vec<u64> {
+    let out = l.more.clone()
+    out.push(l.row)
+    out.sort()
+    out
+}
+
+test "selecting rows" {
+    let l = List {}
+    l.select(2, .One, 10, 500.0)
+    l.select(4, .Range, 10, 500.0)
+    assert l.selected() == [2, 3, 4] && l.row == 4
+    l.select(1, .Range, 10, 500.0)
+    assert l.selected() == [1, 2]
+    l.select(7, .Toggle, 10, 500.0)
+    l.select(2, .Toggle, 10, 500.0)
+    assert l.selected() == [1, 7] && l.has(7) && !l.has(2)
+    l.select(7, .Toggle, 10, 500.0)
+    l.select(1, .Toggle, 10, 500.0)
+    assert l.selected() == [1]
 }

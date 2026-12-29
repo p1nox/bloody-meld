@@ -1,46 +1,191 @@
 namespace meld.vc
 
 test "reading git's status" {
-    let items = parse(std.bytes.of_str(" M a b.txt\0R  new\0old\0?? n\0UU c\0AM x\0 D gone\0"))
-    assert [i.kind for i in items] == [.Modified, .Renamed, .Untracked, .Conflict, .Added, .Deleted]
+    let items = parse(std.bytes.of_str(" M a b.txt\0R  new\0old\0?? n\0UU c\0AM x\0 D gone\0!! build/\0"))
+    assert [i.kind for i in items] == [.Modified, .Renamed, .Untracked, .Conflict, .Added, .Deleted, .Ignored]
     assert items[0].path == "a b.txt" && !items[0].staged && items[0].unstaged
     assert items[1].from == "old" && items[1].path == "new" && items[1].staged && !items[1].unstaged
-    assert items[4].staged && items[4].unstaged
+    assert items[4].staged && items[4].unstaged && items[6].path == "build" && items[6].folder
+    assert waiting("main ahead 2, behind 1\nother \nx ahead 1\n") == "3 commits to push in 2 branches" && waiting("main \n") == ""
+}
+
+priv fn brief(items: [Item]) -> str { std.text.join(["${i.path}:${i.kind}" for i in items], " ").replace("Kind.", "") }
+
+test "reading what the other programs print" {
+    let hg = hg_items("M a b\0A new\0  old\0R gone\0! lost\0? x\0C same\0")
+    assert brief(hg) == "a b:Modified new:Renamed gone:Deleted lost:Deleted x:Untracked same:Normal" && hg[1].from == "old"
+    let svn = svn_items("<entry\n   path=\"a &amp; b\">\n<wc-status\n   props=\"none\"\n   item=\"modified\"\n   revision=\"3\">\n</entry><entry path=\".\"><wc-status item=\"normal\"/></entry><entry path=\"c\"><wc-status item=\"conflicted\"/></entry>")
+    assert brief(svn) == "a & b:Modified c:Conflict" && svn[0].note == "Revision 3"
+    let bzr = bzr_items(" M  a\n+N  new\n?   x\nR   old => moved\nC   Text conflict in a\n -D  gone\n")
+    assert brief(bzr).starts_with("new:Added x:Untracked moved:Renamed a:Conflict") && bzr[2].from == "old"
+    assert brief(darcs_items("M ./a\nA ./b\na ./c\nF ./old\nT ./new\nM ./new\nR ./d\n")) == "a:Modified b:Added c:Untracked new:Renamed d:Deleted"
+    assert brief(cvs_items("M dir/a\n? x\nC c\nA n\nR r\ncvs update: noise\n")) == "dir/a:Modified x:Untracked c:Conflict n:Added r:Deleted"
+}
+
+test "the common version of a conflict" {
+    assert base_of(["a", "<<<<<<< x", "mine", "||||||| b", "old", "=======", "theirs", ">>>>>>> y", "z"]) == ["a", "old", "z"]
+}
+
+priv fn paths(vc: Vc) -> Vec<str> { [r.path.clone() for r in vc.rows] }
+
+test "a tree of files, folded and selected" {
+    let vc = Vc { items: [item("b/c/x", .Modified), item("a", .Modified), item("b/d", .Untracked), item("b.txt", .Modified)] }
+    vc.arrange()
+    assert paths(vc) == ["a", "b/c/x", "b/d", "b.txt"]
+    vc.show.flat = false
+    vc.arrange()
+    assert paths(vc) == ["a", "b", "b/c", "b/c/x", "b/d", "b.txt"] && vc.rows[3].depth == 2
+    vc.list.row = 1
+    assert vc.chosen() == [0, 2]
+    assert vc.fold(1) && paths(vc) == ["a", "b", "b.txt"] && vc.chosen() == [0, 2]
+    assert !vc.fold(0)
+}
+
+/// A new repository in the system's temporary folder.
+priv fn repo(name: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, Failed } {
+    let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-$name-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(dir)?
+    let _ = git(dir, ["init", "-q", "-b", "main"])?
+    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false"), ("merge.conflictStyle", "merge")] { let _ = git(dir, ["config", key.clone(), value.clone()])? }
+    dir
 }
 
 test "staging, committing and reverting in a real repository" {
     provide { std.sys.Host } {
-        let dir = std.path.join(std.sys.temp_dir(), "bloody-meld-test-git-${std.sys.Clock.now()}")
-        std.sys.Fs.make_dir_all(dir)?
+        let dir = repo("git")?
         defer { let _ = try std.sys.Fs.remove_tree(dir) }
-        let run = ["init", "-q"]
-        let _ = git(dir, run)?
-        let _ = git(dir, ["config", "user.name", "Test"])?
-        let _ = git(dir, ["config", "user.email", "test@example.com"])?
-        let _ = git(dir, ["config", "commit.gpgsign", "false"])?
         std.sys.write_text("$dir/*.txt", "one\n")?
         std.sys.write_text("$dir/other.txt", "keep\n")?
-        let vc = Vc.open(dir)?
+        let vc = Vc.open(dir, meld.prefs.Git {})?
         assert vc.items.len() == 2 && vc.items[0].kind is .Untracked
-        vc.stage(0)
+        vc.apply(.Stage, [0])
         assert vc.items[0].staged && !vc.items[1].staged
-        vc.unstage(0)
+        vc.apply(.Unstage, [0])
         assert !vc.items[0].staged
-        vc.stage(0)
-        vc.stage(1)
-        vc.commit()
-        assert vc.items.len() == 2 && !vc.message.is_empty()
-        vc.comment = "first"
-        vc.commit()
-        assert vc.items.is_empty() && vc.comment.is_empty()
+        vc.apply(.Stage, [0, 1])
+        assert !vc.commit("") && vc.items.len() == 2 && !vc.message.is_empty()
+        assert vc.commit("first") && vc.items.is_empty() && vc.log.len() >= 4
         std.sys.write_text("$dir/*.txt", "two\n")?
         std.sys.write_text("$dir/other.txt", "changed\n")?
         vc.refresh()
         let f = vc.compare(0)
         f.start()
         assert f.panes[0].text.lines[0] == "one" && f.panes[1].text.lines[0] == "two" && f.changes.len() == 1
-        vc.revert(0)
+        vc.apply(.Revert, [0])
         assert std.sys.Fs.read_text("$dir/*.txt")? == "one\n"
         assert std.sys.Fs.read_text("$dir/other.txt")? == "changed\n"
+        // Unchanged and ignored files on request, and only one folder.
+        std.sys.Fs.make_dir_all("$dir/sub")?
+        std.sys.write_text("$dir/sub/.gitignore", "*.log\n")?
+        std.sys.write_text("$dir/sub/a.log", "")?
+        vc.show.normal = true
+        vc.show.ignored = true
+        vc.refresh()
+        assert brief(vc.items).contains("*.txt:Normal") && brief(vc.items).contains("sub/a.log:Ignored")
+        let part = Vc.open("$dir/sub", meld.prefs.Git {})?
+        assert brief(part.items) == "sub/.gitignore:Untracked"
+    }
+}
+
+test "a conflict starts from a clean middle, and is resolved" {
+    provide { std.sys.Host } {
+        let dir = repo("conflict")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/f", "1\nbase\n3\n4\n5\n6\n")?
+        let _ = git(dir, ["add", "-A"])?
+        let _ = git(dir, ["commit", "-qm", "base"])?
+        let _ = git(dir, ["checkout", "-qb", "side"])?
+        std.sys.write_text("$dir/f", "1\ntheirs\n3\n4\n5\nsix\n")?
+        let _ = git(dir, ["commit", "-qam", "side"])?
+        let _ = git(dir, ["checkout", "-q", "main"])?
+        std.sys.write_text("$dir/f", "1\nours\n3\n4\n5\n6\n")?
+        let _ = git(dir, ["commit", "-qam", "main"])?
+        let _ = run("git", dir, ["merge", "side"])?
+        let vc = Vc.open(dir, meld.prefs.Git {})?
+        assert brief(vc.items) == "f:Conflict"
+        assert vc.prepared().starts_with("Merge branch 'side'") && !vc.prepared().contains("#")
+        let f = vc.compare(0)
+        f.start()
+        assert f.panes[1].text.lines == ["1", "base", "3", "4", "5", "six", ""] && f.panes[1].modified()
+        assert f.panes[0].text.lines[1] == "theirs" && f.panes[2].text.lines[1] == "ours" && f.conflicts() == 1
+        std.sys.write_text("$dir/f", "1\nboth\n3\n4\n5\nsix\n")?
+        // Work already done on the file is kept.
+        assert vc.compare(0).panes[1].text.lines[1] == "both"
+        vc.apply(.Resolve, [0])
+        assert vc.items[0].staged && vc.commit(vc.prepared()) && vc.items.is_empty()
+    }
+}
+
+/// Runs a line of shell in a folder, for setting up the repositories below.
+priv fn sh(dir: str, line: str) needs { std.sys.Process } fails { Failed } { let _ = must("sh", dir, ["-c", line.clone()])? }
+
+// The programs are rarely installed on a Mac: the Linux check in docs/plan.md has all of them.
+test "adding, comparing, reverting and committing with the other programs, where installed" {
+    provide { std.sys.Host } {
+        let here = "export HGUSER=t EMAIL=t@example.com DARCS_EMAIL=t@example.com BRZ_EMAIL=t@example.com;"
+        let setups: [(System, str); 5] = [
+            (.Mercurial, "hg init w && cd w && echo one > 'a b' && hg add 'a b' && hg commit -u t -m first")
+            (.Subversion, "svnadmin create r && svn checkout -q \"file://$$PWD/r\" w && cd w && echo one > 'a b' && svn add -q 'a b' && svn commit -q -m first && svn update -q")
+            (.Bazaar, "bzr init -q w && cd w && bzr whoami --branch 't <t@example.com>' && echo one > 'a b' && bzr add -q 'a b' && bzr commit -q -m first")
+            (.Darcs, "darcs init -q w 2>/dev/null || darcs init --repodir w; cd w && echo t@example.com > _darcs/prefs/author && echo one > 'a b' && darcs add -q 'a b' && darcs record -q -a -m first")
+            (.Cvs, "cvs -d \"$$PWD/r\" init && mkdir r/m && cvs -Q -d \"$$PWD/r\" checkout -d w m && cd w && echo one > 'a b' && cvs -Q add 'a b' && cvs -Q commit -m first")
+        ]
+        for (system, setup) in setups {
+            if run("sh", "/", ["-c", "command -v ${system.program()}"])?.code != 0 { continue }
+            let top = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-${system.name()}-${std.sys.Clock.now()}"
+            std.sys.Fs.make_dir_all(top)?
+            defer { let _ = try std.sys.Fs.remove_tree(top) }
+            sh(top, "$here $setup")?
+            let dir = "$top/w"
+            let vc = Vc.open(dir, meld.prefs.Git {})?
+            assert vc.system == system && vc.root == dir && vc.message == "" && brief(vc.items) == ""
+            // Some programs only look at the size and the second of a change.
+            std.sys.write_text("$dir/a b", "one\ntwo\n")?
+            std.sys.write_text("$dir/new", "n\n")?
+            vc.refresh()
+            assert "${system.name()} ${brief(vc.items)}" == "${system.name()} a b:Modified new:Untracked"
+            let f = vc.compare(0)
+            assert f.panes[0].text.lines == ["one", ""] && f.panes[1].text.lines == ["one", "two", ""]
+            vc.apply(.Stage, [1])
+            assert "${system.name()} ${brief(vc.items)} ${vc.message}" == "${system.name()} a b:Modified new:Added Added new"
+            vc.list.row = 1
+            assert "${vc.commit("second")} ${vc.message}" == "true Committed"
+            assert "${system.name()} ${brief(vc.items)}" == "${system.name()} a b:Modified"
+            vc.apply(.Revert, [0])
+            vc.items.retain { it => it.kind is .Modified }
+            assert "${system.name()} ${brief(vc.items)}" == "${system.name()} " && std.sys.Fs.read_text("$dir/a b")? == "one\n"
+        }
+    }
+}
+
+test "one folder of a repository, removing files, and which side is yours" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-sub-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "git init -q -b main . && git config user.name T && git config user.email t@example.com && git config commit.gpgsign false && mkdir sub && echo 1 > sub/in && echo 1 > out && git add . && git commit -q -m one && echo 2 > sub/in && echo 2 > out && echo n > sub/new && echo x > .gitignore && echo x > x")?
+        let vc = Vc.open("$dir/sub", meld.prefs.Git {})?
+        assert vc.root == dir && brief(vc.items) == "sub/in:Modified sub/new:Untracked"
+        let f = vc.compare(0)
+        assert f.panes[0].text.lines[0] == "1" && f.panes[1].text.lines[0] == "2" && f.panes[0].locked() && !f.panes[1].locked()
+        vc.show.local_on_left = true
+        let g = vc.compare(0)
+        assert g.panes[0].text.lines[0] == "2" && g.panes[1].text.lines[0] == "1" && !g.panes[0].locked() && g.panes[1].locked()
+        let all = Vc.open(dir, meld.prefs.Git { ignored: true, normal: true, modified: false })?
+        assert brief(all.items) == ".gitignore:Untracked sub/new:Untracked x:Ignored" || brief(all.items).contains("x:Ignored")
+        vc.apply(.Revert, [0])
+        assert brief(vc.items) == "sub/new:Untracked"
+        let whole = Vc.open(dir, meld.prefs.Git { normal: true })?
+        let at = [i for i in 0..whole.items.len() if whole.items[i].path == "sub/in"]
+        assert whole.items[at[0]].kind is .Normal
+        whole.apply(.Remove, at)
+        assert !std.sys.Fs.exists("$dir/sub/in")? && brief(whole.items).contains("sub/in:Deleted")
+        // A conflict, with the panes in either order.
+        sh(dir, "git reset -q --hard && git checkout -q -b other && echo theirs > out && git commit -q -a -m b && git checkout -q main && echo ours > out && git commit -q -a -m a; git merge -q other > /dev/null || true")?
+        let clash = Vc.open(dir, meld.prefs.Git { untracked: false })?
+        assert brief(clash.items) == "out:Conflict"
+        assert clash.compare(0).panes[0].text.lines[0] == "theirs" && clash.compare(0).panes[2].text.lines[0] == "ours"
+        clash.show.local_first = true
+        assert clash.compare(0).panes[0].text.lines[0] == "ours" && clash.compare(0).panes[2].text.lines[0] == "theirs"
     }
 }

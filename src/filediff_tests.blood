@@ -75,7 +75,7 @@ test "find wraps both ways and replace all counts" {
     let f = two("Foo bar\nfoo foo", "x")
     f.focus = 0
     f.go_to_line(0)
-    f.query = "foo"
+    f.set_query("foo")
     f.find(true)
     assert f.selected_text() == "Foo"
     f.find(true)
@@ -88,7 +88,7 @@ test "find wraps both ways and replace all counts" {
     f.replacement = "foofoo"
     f.replace_all()
     assert text(f, 0) == "foofoo bar\nfoofoo foofoo" && f.message == "Replaced 3"
-    f.query = "nope"
+    f.set_query("nope")
     f.find(true)
     assert !f.message.is_empty()
 }
@@ -144,4 +144,83 @@ test "files that can't be shown are locked, blank panes ask for a path" {
         g.save_as(0, "/new")
         assert g.save(0, false) == .Done && std.sys.Fs.read_text("/new")? == "hi"
     }
+}
+
+test "searching with patterns, whole words and groups" {
+    let f = two("cat concat Cat\nx1 x22", "")
+    f.focus = 0
+    f.go_to_line(0)
+    f.whole_word = true
+    f.match_case = true
+    f.set_query("cat")
+    f.replacement = "dog"
+    f.replace_all()
+    assert text(f, 0) == "dog concat Cat\nx1 x22"
+    f.whole_word = false
+    f.use_regex = true
+    f.set_query("x(\\d+)")
+    f.replacement = "\\1y"
+    f.replace_all()
+    assert text(f, 0) == "dog concat Cat\n1y 22y"
+    f.set_query("(")
+    assert !f.message.is_empty()
+    f.use_regex = false
+    f.replacement = "\\1"
+    f.set_query("1y")
+    f.replace_all()
+    assert text(f, 0) == "dog concat Cat\n\\1 22y"
+}
+
+test "wrapped rows: moving, places and scrolling agree" {
+    let f = two("one two three four\nend", "one\nend")
+    f.focus = 0
+    f.look.wrap = .Word
+    f.cols = 8
+    f.relook()
+    // "one two " / "three " / "four"
+    assert f.rows(0) == 4 && f.line_of(0, 2) == 0 && f.line_of(0, 3) == 1
+    f.place(0, meld.buffer.Pos { line: 0, col: 2 }, false)
+    f.move_caret(.Line, true, false)
+    assert f.panes[0].caret.col == 10 && f.row_of(0, f.panes[0].caret) == 1
+    f.move_caret(.Line, true, false)
+    f.move_caret(.Line, true, false)
+    assert f.panes[0].caret == meld.buffer.Pos { line: 1, col: 2 }
+    f.move_caret(.Line, false, false)
+    assert f.panes[0].caret == meld.buffer.Pos { line: 0, col: 16 }
+    for row in 0..4u64 { assert f.row_of(0, f.pos_at(0, row, 99.0)) == row }
+}
+
+test "sync points line up what the comparison would not, and move with edits" {
+    let f = two("a\nb\nc", "x\na\nb\nc")
+    assert meld.chunks.between(f.changes, 0, 1)[0].a1 == 0
+    f.place(0, meld.buffer.Pos { line: 1, col: 0 }, false)
+    f.toggle_sync()
+    f.place(1, meld.buffer.Pos { line: 1, col: 0 }, false)
+    f.toggle_sync()
+    assert f.sync.len() == 1 && f.changes.len() >= 1
+    let between = meld.chunks.between(f.changes, 0, 1)
+    assert between[0].a0 == 0 && between[0].b0 == 0 && between[0].a1 == 1 && between[0].b1 == 1
+    f.place(0, meld.buffer.Pos { line: 0, col: 0 }, false)
+    f.insert("new\n")
+    assert f.sync[0][0] == 2 && f.sync[0][1] == 1
+    f.clear_sync()
+    assert f.sync.is_empty()
+}
+
+test "merging everything from one side" {
+    let f = started(FileDiff.new([pane("L\nb\nc"), pane("a\nb\nc"), pane("a\nb\nR")]))
+    f.pull_all(0, 1)
+    assert text(f, 1) == "L\nb\nc"
+    f.pull_all(2, 1)
+    assert text(f, 1).contains("R")
+}
+
+test "text filters hide differences and dim what they hide" {
+    let f = FileDiff.new([pane("x = 1 # left"), pane("x = 1 # right")])
+    f.filters = meld.filters.Text.new([meld.prefs.Filter { name: "", on: true, pattern: "#.*" }])
+    f.start()
+    assert f.changes.is_empty() && f.panes[0].dim == [meld.chunks.Span { line: 0, from: 6, to: 12 }] && f.note() is .Some(_)
+    f.unfiltered = true
+    f.compare()
+    assert f.changes.len() == 1 && f.panes[0].dim.is_empty()
 }

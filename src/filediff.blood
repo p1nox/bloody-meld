@@ -20,6 +20,19 @@ pub struct Pane {
     pub scroll: f32 = 0.0
     /// Why the pane can't be edited; empty when it can.
     pub problem: str = ""
+    /// The user locked it.
+    pub read_only: bool = false
+    /// Another program changed or removed the file since it was read.
+    pub changed: bool = false
+    /// Size and date of `target` when it was last looked at.
+    seen: Option<(u64, i64)> = .None
+    /// What the text filters hide.
+    pub dim: Vec<meld.chunks.Span> = []
+    pub colors: meld.highlight.Marks = meld.highlight.Marks {}
+    /// With wrapping: the row on screen each line starts at, and one more for the end. Empty without.
+    tops: Vec<u64> = []
+    /// The `rev` that `colors` and `tops` belong to.
+    ready: Option<u64> = .None
 }
 
 /// One undoable replacement of whole lines. Edits that share a `group` are undone together.
@@ -59,9 +72,35 @@ pub struct FileDiff {
     pub width: f32 = 400.0
     pub line_h: f32 = 18.0
     pub cell_w: f32 = 7.8
+    pub look: meld.prefs.Look = meld.prefs.Look {}
+    /// How many letters fit on a line, for wrapping.
+    pub cols: u64 = 80
+    pub filters: meld.filters.Text = meld.filters.Text {}
+    /// Leaves out the text filters in this tab only.
+    pub unfiltered: bool = false
+    pub language: str = ""
+    /// Scroll the panes together.
+    pub linked: bool = true
+    /// Lines that must line up: one line for each pane, in order.
+    pub sync: Vec<[u64; 3]> = []
+    /// A sync point still waiting for its line in the other panes.
+    pub loose: [Option<u64>; 3] = [.None; 3]
+    /// The column of the guide line in commit messages, 0 for none.
+    pub margin: u64 = 0
+    /// The user closed the note about identical files.
+    pub hushed: bool = false
+    /// The file in a Git repository that saving the middle pane may resolve: its folder and path.
+    pub resolves: Option<(str, str)> = .None
+    /// Something was saved from here.
+    pub wrote: bool = false
+    /// Whether the sides may be swapped: not when one comes from Git.
+    pub from_git: bool = false
     pub query: str = ""
     pub replacement: str = ""
     pub match_case: bool = false
+    pub whole_word: bool = false
+    pub use_regex: bool = false
+    finder: Option<regex.Matcher> = .None
     pub message: str = ""
     undo: Vec<Edit> = []
     redo: Vec<Edit> = []
@@ -89,6 +128,7 @@ pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
         }
     }
     pane.disk = .Some(hash(bytes))
+    pane.seen = glance(path)
     if meld.buffer.decode(bytes) is .Some(text) {
         pane.text = move text
     } else {
@@ -98,6 +138,45 @@ pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
     if path == "/dev/null" { pane.problem = "No file on this side" }
     pane
 }
+
+/// Size and date, a cheap sign that a file may have changed.
+priv fn glance(path: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
+    (try meld.dirdiff.follow(path)).ok().map { move s => (s.len, s.modified.ns) }
+}
+
+/// Reads the file again as another encoding. Returns whether it is valid in it.
+pub fn Pane.read_as(mut p: Pane, encoding: meld.buffer.Encoding) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let bytes = std.sys.Fs.read(p.path) catch { _ => return false }
+    let now = hash(bytes)
+    if encoding is .Other { ix } {
+        let .Some(plain) = meld.buffer.iconv(bytes, meld.buffer.OTHERS[ix], "UTF-8") else { return false }
+        bytes = move plain
+    }
+    let .Some(text) = meld.buffer.decode_as(bytes, encoding) else { return false }
+    p.text = move text
+    p.problem = ""
+    p.rev = 0
+    p.ready = .None
+    if p.target == p.path {
+        p.disk = .Some(now)
+        p.saved = .Some(0)
+    }
+    p.caret = meld.buffer.Pos {}
+    p.anchor = p.caret
+    true
+}
+
+/// Tries the user's own encodings on a file that isn't Unicode.
+pub fn Pane.detect(mut p: Pane, encodings: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !(p.text.encoding is .Latin1) || p.path.is_empty() { return }
+    for name in encodings.split(" ") {
+        for ix in 0..meld.buffer.OTHERS.len {
+            if std.text.ascii_upper_str(name) == meld.buffer.OTHERS[ix] && p.read_as(.Other { ix }) { return }
+        }
+    }
+}
+
+pub fn Pane.locked(p: Pane) -> bool { p.read_only || !p.problem.is_empty() }
 
 pub fn Pane.modified(p: Pane) -> bool { p.saved != .Some(p.rev) }
 
@@ -133,8 +212,8 @@ pub fn FileDiff.start(mut f: FileDiff) {
 /// Moves to another pane, onto the line level with the caret's.
 pub fn FileDiff.switch_to(mut f: FileDiff, pane: u64) {
     let from = f.focus
-    let row = (f.panes[from].caret.line.to_f32() * f.line_h - f.panes[from].scroll + f.panes[pane].scroll) / f.line_h
-    f.place(pane, meld.buffer.Pos { line: std.num.max<f32>(row, 0.0).to_u64(), col: 0 }, false)
+    let y = f.y_of(from, f.panes[from].caret.line) - f.panes[from].scroll + f.panes[pane].scroll
+    f.place(pane, meld.buffer.Pos { line: f.line_at(pane, std.num.max<f32>(y, 0.0)).to_u64(), col: 0 }, false)
     f.reveal()
 }
 
@@ -153,8 +232,14 @@ pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { s
         f.message = "${f.panes[pane].problem}"
         return .Failed
     }
-    if !force && disk_hash(target) != f.panes[pane].disk { return .ChangedOnDisk }
     let .Some(bytes) = f.panes[pane].text.encode() else { return .CantEncode }
+    f.write(pane, bytes, force)
+}
+
+/// Writes ready-made bytes to a pane's file.
+pub fn FileDiff.write(mut f: FileDiff, pane: u64, bytes: Vec<u8>, force: bool) -> Saved needs { std.sys.Fs } {
+    let target = f.panes[pane].target.clone()
+    if !force && disk_hash(target) != f.panes[pane].disk { return .ChangedOnDisk }
     let now = hash(bytes)
     try {
         if std.sys.Fs.exists(target)? {
@@ -171,6 +256,9 @@ pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { s
     }
     f.panes[pane].disk = .Some(now)
     f.panes[pane].saved = .Some(f.panes[pane].rev)
+    f.panes[pane].seen = glance(target)
+    f.panes[pane].changed = false
+    f.wrote = true
     f.message = "Saved $target"
     .Done
 }
@@ -186,24 +274,92 @@ pub fn FileDiff.save_as(mut f: FileDiff, pane: u64, path: str) needs { std.sys.F
 
 /// Reads every file again, dropping edits.
 pub fn FileDiff.reload(mut f: FileDiff) needs { std.sys.Fs } {
-    for i in 0..f.panes.len() {
-        if f.panes[i].path.is_empty() { continue }
-        let fresh = Pane.load(f.panes[i].path)
-        let old = f.panes[i]
-        fresh.label = old.label.clone()
-        fresh.scroll = old.scroll
-        fresh.caret = meld.buffer.clamp(fresh.text.lines, old.caret)
-        fresh.anchor = fresh.caret
-        if old.target != old.path {
-            fresh.target = old.target.clone()
-            fresh.disk = disk_hash(fresh.target)
-            fresh.saved = .None
-        }
-        f.panes[i] = move fresh
-    }
+    for i in 0..f.panes.len() { f.read_pane(i) }
     f.undo.clear()
     f.redo.clear()
     f.compare()
+}
+
+/// Reads one file again, dropping the edits to it but not those to the others.
+pub fn FileDiff.reload_pane(mut f: FileDiff, pane: u64) needs { std.sys.Fs } {
+    f.read_pane(pane)
+    f.forget(pane)
+    f.compare()
+}
+
+/// Drops the undo steps of one pane.
+pub fn FileDiff.forget(mut f: FileDiff, pane: u64) {
+    f.undo.retain { e => e.pane != pane }
+    f.redo.retain { e => e.pane != pane }
+}
+
+priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs } {
+    if f.panes[i].path.is_empty() { return }
+    let fresh = Pane.load(f.panes[i].path)
+    let old = f.panes[i]
+    fresh.label = old.label.clone()
+    fresh.scroll = old.scroll
+    fresh.read_only = old.read_only
+    fresh.caret = meld.buffer.clamp(fresh.text.lines, old.caret)
+    fresh.anchor = fresh.caret
+    if old.target != old.path {
+        fresh.target = old.target.clone()
+        fresh.disk = disk_hash(fresh.target)
+        fresh.seen = glance(fresh.target)
+        fresh.saved = .None
+    }
+    f.panes[i] = move fresh
+}
+
+/// Shows another file in a pane.
+pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.sys.Fs } {
+    f.panes[pane] = Pane.load(path)
+    f.forget(pane)
+    f.sync.clear()
+    f.loose = [.None; 3]
+    f.language = ""
+    f.hushed = false
+    f.compare()
+}
+
+/// Looks for files that other programs changed. Returns whether there is something new to show.
+pub fn FileDiff.look_at_disk(mut f: FileDiff) -> bool needs { std.sys.Fs } {
+    let news = false
+    for i in 0..f.panes.len() {
+        // Only files that were read or written: a name to save to later may not exist yet.
+        if f.panes[i].target.is_empty() || f.panes[i].disk is .None { continue }
+        let now = glance(f.panes[i].target)
+        if now == f.panes[i].seen { continue }
+        f.panes[i].seen = now
+        let changed = disk_hash(f.panes[i].target) != f.panes[i].disk
+        if changed != f.panes[i].changed { news = true }
+        f.panes[i].changed = changed
+    }
+    news
+}
+
+/// Puts the left file on the right and the other way round. Returns why it can't.
+pub fn FileDiff.swap(mut f: FileDiff) -> str {
+    if f.panes.len() != 2 { return "Only two files can be swapped" }
+    if f.from_git { return "A side that comes from Git can't be swapped" }
+    if f.modified() { return "Save your changes before swapping the sides" }
+    let first = f.panes.remove(0) catch { _ => return "" }
+    f.panes.push(move first)
+    // The undo steps say which pane they belong to.
+    f.undo.clear()
+    f.redo.clear()
+    for s in mut f.sync { s = [s[1], s[0], 0] }
+    f.loose = [f.loose[1], f.loose[0], .None]
+    f.focus = 1 - f.focus
+    f.compare()
+    ""
+}
+
+/// The differences between two panes, as `diff -u` prints them.
+pub fn FileDiff.patch(f: FileDiff, from: u64, to: u64) -> str {
+    let a = std.text.join(f.panes[from].text.lines, "\n")
+    let b = std.text.join(f.panes[to].text.lines, "\n")
+    std.text.from_utf8_lossy(diff.format_unified(std.bytes.of_str(a), std.bytes.of_str(b), f.panes[from].name(), f.panes[to].name(), 3).view_of())
 }
 
 pub fn FileDiff.modified(f: FileDiff) -> bool {
@@ -215,10 +371,24 @@ pub fn FileDiff.modified(f: FileDiff) -> bool {
 
 // shortcut: compares the whole files after every edit, move to a windowed re-diff if typing lags in huge files
 pub fn FileDiff.compare(mut f: FileDiff) {
+    f.prepare()
+    if f.panes.len() < 2 { return }
     let three = f.panes.len() == 3
     let none: Vec<str> = []
-    let right = if three { f.panes[2].text.lines.view_of() } else { none.view_of() }
-    f.changes = meld.chunks.compare(f.panes[0].text.lines, f.panes[1].text.lines, right, three, f.options)
+    let texts: Vec<Vec<str>> = []
+    for i in 0..f.panes.len() {
+        f.panes[i].dim.clear()
+        if f.filters.is_empty() || f.unfiltered { continue }
+        let (kept, dim) = f.filters.apply(f.panes[i].text.lines)
+        texts.push(move kept)
+        f.panes[i].dim = move dim
+    }
+    f.changes = if texts.is_empty() {
+        let right = if three { f.panes[2].text.lines.view_of() } else { none.view_of() }
+        meld.chunks.compare(f.panes[0].text.lines, f.panes[1].text.lines, right, three, f.sync, f.options)
+    } else {
+        meld.chunks.compare(texts[0], texts[1], if three { texts[2].view_of() } else { none.view_of() }, three, f.sync, f.options)
+    }
     let marks: Vec<Vec<meld.chunks.Span>> = [[], [], [], []]
     for c in f.changes {
         for side in 0..2u64 {
@@ -230,6 +400,115 @@ pub fn FileDiff.compare(mut f: FileDiff) {
         }
     }
     f.marks = move marks
+}
+
+/// Works out the colours and the wrapped rows of every pane that changed.
+pub fn FileDiff.prepare(mut f: FileDiff) {
+    if f.language.is_empty() && f.look.syntax {
+        for p in f.panes {
+            // A label from Git reads "path (last commit)".
+            let path = if p.path.is_empty() { p.label.split(" (")[0].clone() } else { p.path.clone() }
+            let found = meld.highlight.language(path, p.text.lines[0])
+            if !found.is_empty() {
+                f.language = move found
+                break
+            }
+        }
+    }
+    for i in 0..f.panes.len() {
+        if f.panes[i].ready == .Some(f.panes[i].rev) { continue }
+        let colors = meld.highlight.Marks.new(if f.look.syntax { f.language } else { "" }, f.panes[i].text.lines)
+        f.panes[i].colors = move colors
+        f.panes[i].tops.clear()
+        if !(f.look.wrap is .Off) {
+            let row: u64 = 0
+            let tops: Vec<u64> = []
+            for l in f.panes[i].text.lines {
+                tops.push(row)
+                row += f.breaks(l).len()
+            }
+            tops.push(row)
+            f.panes[i].tops = move tops
+        }
+        f.panes[i].ready = .Some(f.panes[i].rev)
+    }
+}
+
+/// Forgets colours and rows, after a change to how things look.
+pub fn FileDiff.relook(mut f: FileDiff) {
+    for p in mut f.panes { p.ready = .None }
+    f.prepare()
+}
+
+/// Where each row of a line starts, in bytes. One row without wrapping.
+pub fn FileDiff.breaks(f: FileDiff, line: str) -> Vec<u64> {
+    if f.look.wrap is .Off { [0] } else { meld.fileview.wrap(line, f.cols, f.look.wrap is .Word, f.look.tab_width) }
+}
+
+/// Something worth saying above the panes: what, and whether filters may be the reason.
+pub fn FileDiff.note(f: FileDiff) -> Option<(str, bool)> {
+    if f.hushed || f.panes.len() < 2 { return .None }
+    for i in 0..f.panes.len() {
+        for j in 0..i {
+            if !f.panes[i].path.is_empty() && f.panes[i].path == f.panes[j].path && f.panes[i].path != "/dev/null" {
+                return .Some(("This file is being compared with itself", false))
+            }
+        }
+    }
+    if !f.changes.is_empty() { return .None }
+    if !f.filters.is_empty() && !f.unfiltered { return .Some(("The files are the same, but text filters may be hiding differences", true)) }
+    for p in f.panes {
+        if p.text.eol != f.panes[0].text.eol && p.text.lines.len() > 1 {
+            return .Some(("The files differ in their line endings only: ${std.text.join([x.text.eol.name() for x in f.panes], ", ")}", false))
+        }
+    }
+    .None
+}
+
+// ---- Sync points ----
+
+/// Adds, moves or removes the sync point of the current line. A point counts once every pane has one.
+pub fn FileDiff.toggle_sync(mut f: FileDiff) {
+    let p = f.focus
+    let line = f.panes[p].caret.line
+    let old = f.sync.len()
+    f.sync = [s for s in std.mem.take(mut f.sync) if s[p] != line]
+    if f.sync.len() == old { f.loose[p] = if f.loose[p] == .Some(line) { .None } else { .Some(line) } }
+    let n = f.panes.len()
+    let point: [u64; 3] = [0; 3]
+    let whole = true
+    for i in 0..n { if f.loose[i] is .Some(l) { point[i] = l } else { whole = false } }
+    if whole {
+        f.sync.push(point)
+        // Points can't cross: the first in one pane goes with the first in the others.
+        for i in 0..n {
+            let column = [s[i] for s in f.sync]
+            column.sort()
+            for k in 0..column.len() { f.sync[k][i] = column[k] }
+        }
+        f.loose = [.None; 3]
+    }
+    f.message = if whole { "Sync point added" } else if f.loose[p] is .Some(_) { "Now choose the line in the other ${if n == 2 { "pane" } else { "panes" }}" } else { "" }
+    f.compare()
+    f.scroll_to(p, f.panes[p].scroll)
+}
+
+pub fn FileDiff.clear_sync(mut f: FileDiff) {
+    f.sync.clear()
+    f.loose = [.None; 3]
+    f.compare()
+}
+
+/// Moves sync points along with the text around them.
+priv fn FileDiff.shift_sync(mut f: FileDiff, pane: u64, at: u64, gone: u64, new: u64) {
+    let last = f.panes[pane].text.lines.len() - 1
+    for k in 0..f.sync.len() { f.sync[k][pane] = std.num.min<u64>(moved(f.sync[k][pane], at, gone, new), last) }
+    if f.loose[pane] is .Some(l) { f.loose[pane] = .Some(std.num.min<u64>(moved(l, at, gone, new), last)) }
+}
+
+/// Where a line ends up when `gone` lines at `at` become `new` lines.
+priv fn moved(line: u64, at: u64, gone: u64, new: u64) -> u64 {
+    if line < at { line } else if line >= at + gone { line - gone + new } else { at + std.num.min<u64>(line - at, new) }
 }
 
 pub fn FileDiff.conflicts(f: FileDiff) -> u64 {
@@ -271,7 +550,7 @@ pub fn FileDiff.go_to(mut f: FileDiff, change: u64) {
 pub fn FileDiff.go_to_line(mut f: FileDiff, line: u64) {
     let p = f.focus
     f.place(p, meld.buffer.Pos { line, col: 0 }, false)
-    let y = f.panes[p].caret.line.to_f32() * f.line_h
+    let y = f.y_of(p, f.panes[p].caret.line)
     f.scroll_to(p, y - f.page / 3.0)
 }
 
@@ -299,8 +578,8 @@ priv fn FileDiff.new_group(mut f: FileDiff) -> u64 {
 /// Replaces `count` lines at `at` in `pane`. Every change to a pane's text goes through here.
 priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with: Vec<str>,
     caret: meld.buffer.Pos, group: u64, typing: bool) {
-    if !f.panes[pane].problem.is_empty() {
-        f.message = f.panes[pane].problem.clone()
+    if f.panes[pane].locked() {
+        f.message = if f.panes[pane].problem.is_empty() { "This pane is read-only" } else { f.panes[pane].problem.clone() }
         return
     }
     // A pane always has at least one line.
@@ -310,6 +589,7 @@ priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with
     f.revs += 1
     let old = meld.buffer.splice(mut f.panes[pane].text.lines, at, count, with)
     f.panes[pane].rev = f.revs
+    f.shift_sync(pane, at, count, with.len())
     f.panes[pane].caret = meld.buffer.clamp(f.panes[pane].text.lines, caret)
     f.panes[pane].anchor = f.panes[pane].caret
     f.panes[pane].goal = .None
@@ -346,10 +626,12 @@ pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
         group = .Some(e.group)
         if back {
             let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.new.len(), e.old)
+            f.shift_sync(e.pane, e.at, e.new.len(), e.old.len())
             f.panes[e.pane].rev = e.rev_before
             f.panes[e.pane].caret = e.caret_before
         } else {
             let _ = meld.buffer.splice(mut f.panes[e.pane].text.lines, e.at, e.old.len(), e.new)
+            f.shift_sync(e.pane, e.at, e.old.len(), e.new.len())
             f.panes[e.pane].rev = e.rev_after
             f.panes[e.pane].caret = e.caret_after
         }
@@ -413,8 +695,9 @@ priv fn FileDiff.target(f: FileDiff, by: Move, forward: bool) -> meld.buffer.Pos
     let last = lines.len() - 1
     let next_line = if at.line < last { meld.buffer.Pos { line: at.line + 1, col: 0 } } else { at }
     let prev_line = if at.line > 0 { meld.buffer.Pos { line: at.line - 1, col: lines[at.line - 1].len() } } else { at }
-    let rows = std.num.max<u64>((f.page / f.line_h).to_u64(), 2) - 1
-    let col = p.goal ?? at.col
+    let page = std.num.max<u64>((f.page / f.line_h).to_u64(), 2) - 1
+    let row = f.row_of(f.focus, at)
+    let x = f.goal_of()
     match by {
         .Char => if forward {
             if at.col == line.len() { next_line } else { meld.buffer.Pos { col: meld.buffer.next_char(line, at.col), ..at } }
@@ -428,19 +711,26 @@ priv fn FileDiff.target(f: FileDiff, by: Move, forward: bool) -> meld.buffer.Pos
         }
         .LineEdge => meld.buffer.Pos { col: if forward { line.len() } else { 0 }, ..at }
         .Line => if forward {
-            if at.line == last { meld.buffer.Pos { col: line.len(), ..at } } else { meld.buffer.Pos { line: at.line + 1, col } }
+            if row + 1 >= f.rows(f.focus) { meld.buffer.Pos { col: line.len(), ..at } } else { f.pos_at(f.focus, row + 1, x) }
         } else {
-            if at.line == 0 { meld.buffer.Pos {} } else { meld.buffer.Pos { line: at.line - 1, col } }
+            if row == 0 { meld.buffer.Pos {} } else { f.pos_at(f.focus, row - 1, x) }
         }
-        .Page => meld.buffer.Pos { line: if forward { at.line + rows } else { at.line - std.num.min<u64>(rows, at.line) }, col }
+        .Page => f.pos_at(f.focus, if forward { row + page } else { row - std.num.min<u64>(page, row) }, x)
         .FileEdge => if forward { meld.buffer.Pos { line: last, col: lines[last].len() } } else { meld.buffer.Pos {} }
     }
+}
+
+/// The column up and down aim for, counted from the start of the row on screen.
+priv fn FileDiff.goal_of(f: FileDiff) -> f32 {
+    let p = f.panes[f.focus]
+    if p.goal is .Some(g) { return g.to_f32() }
+    f.x_of(f.focus, p.caret)
 }
 
 pub fn FileDiff.move_caret(mut f: FileDiff, by: Move, forward: bool, select: bool) {
     let (from, to) = f.selection(f.focus)
     let vertical = by is .Line | .Page
-    let goal: Option<u64> = if vertical { .Some(f.panes[f.focus].goal ?? f.panes[f.focus].caret.col) } else { .None }
+    let goal: Option<u64> = if vertical { .Some(f.goal_of().to_u64()) } else { .None }
     // An arrow key first collapses a selection to the side it points at.
     let to_pos = if by is .Char && !select && from != to { if forward { to } else { from } } else { f.target(by, forward) }
     f.place(f.focus, to_pos, select)
@@ -477,14 +767,87 @@ pub fn FileDiff.select_line(mut f: FileDiff, pane: u64, line: u64) {
 
 // ---- Scrolling ----
 
+/// How many rows a pane has on screen, counting wrapped ones.
+pub fn FileDiff.rows(f: FileDiff, pane: u64) -> u64 { f.row_top(pane, f.panes[pane].text.lines.len()) }
+
+/// The row a line starts at.
+pub fn FileDiff.row_top(f: FileDiff, pane: u64, line: u64) -> u64 {
+    if f.panes[pane].tops.is_empty() { line } else { f.panes[pane].tops[std.num.min<u64>(line, f.panes[pane].tops.len() - 1)] }
+}
+
+/// The line that has a row.
+pub fn FileDiff.line_of(f: FileDiff, pane: u64, row: u64) -> u64 {
+    let last = f.panes[pane].text.lines.len() - 1
+    if f.panes[pane].tops.is_empty() { return std.num.min<u64>(row, last) }
+    let lo: u64 = 0
+    let hi = last
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if f.panes[pane].tops[mid] <= row { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}
+
+/// The height a line starts at, from the top of the text.
+pub fn FileDiff.y_of(f: FileDiff, pane: u64, line: u64) -> f32 { f.row_top(pane, line).to_f32() * f.line_h }
+
+/// The line at a height, with how far into it.
+priv fn FileDiff.line_at(f: FileDiff, pane: u64, y: f32) -> f32 {
+    let row = y / f.line_h
+    if f.panes[pane].tops.is_empty() { return row }
+    let line = f.line_of(pane, std.num.max<f32>(row, 0.0).to_u64())
+    let top = f.row_top(pane, line).to_f32()
+    line.to_f32() + (row - top) / std.num.max<f32>(f.row_top(pane, line + 1).to_f32() - top, 1.0)
+}
+
+/// The height of a fraction of a line, the reverse of `line_at`.
+priv fn FileDiff.height_at(f: FileDiff, pane: u64, line: f32) -> f32 {
+    if f.panes[pane].tops.is_empty() || line < 0.0 { return line * f.line_h }
+    let whole = std.num.min<u64>(line.to_u64(), f.panes[pane].text.lines.len())
+    let top = f.row_top(pane, whole).to_f32()
+    (top + (line - whole.to_f32()) * (f.row_top(pane, whole + 1).to_f32() - top)) * f.line_h
+}
+
+/// The row on screen a place is in.
+pub fn FileDiff.row_of(f: FileDiff, pane: u64, pos: meld.buffer.Pos) -> u64 {
+    let part: u64 = 0
+    for b in f.breaks(f.panes[pane].text.lines[pos.line]) { if b != 0 && b <= pos.col { part += 1 } }
+    f.row_top(pane, pos.line) + part
+}
+
+/// How far a place is from the start of its row, in letters.
+pub fn FileDiff.x_of(f: FileDiff, pane: u64, pos: meld.buffer.Pos) -> f32 {
+    let line = f.panes[pane].text.lines[pos.line]
+    let start: u64 = 0
+    for b in f.breaks(line) { if b <= pos.col { start = b } }
+    (meld.fileview.cells(line, pos.col, f.look.tab_width) - meld.fileview.cells(line, start, f.look.tab_width)).to_f32()
+}
+
+/// The place closest to `x` letters into a row.
+pub fn FileDiff.pos_at(f: FileDiff, pane: u64, row: u64, x: f32) -> meld.buffer.Pos {
+    let line = f.line_of(pane, row)
+    let text = f.panes[pane].text.lines[line]
+    let starts = f.breaks(text)
+    let part = std.num.min<u64>(row - f.row_top(pane, line), starts.len() - 1)
+    let col = meld.fileview.byte_at(text, x + meld.fileview.cells(text, starts[part], f.look.tab_width).to_f32(), f.look.tab_width)
+    // The end of a wrapped row is the start of the next, so stop one letter short.
+    if part + 1 < starts.len() { col = std.num.min<u64>(col, meld.buffer.prev_char(text, starts[part + 1])) }
+    meld.buffer.Pos { line, col: std.num.max<u64>(col, starts[part]) }
+}
+
 priv fn FileDiff.max_scroll(f: FileDiff, pane: u64) -> f32 {
-    std.num.max<f32>(f.panes[pane].text.lines.len().to_f32() * f.line_h - f.page, 0.0)
+    std.num.max<f32>(f.rows(pane).to_f32() * f.line_h - f.page, 0.0)
 }
 
 /// Scrolls `pane` to `y` and brings the other panes along so matching lines stay level.
 /// Panes 0 and 2 follow pane 1, as in Meld's `_sync_vscroll`.
 pub fn FileDiff.scroll_to(mut f: FileDiff, pane: u64, y: f32) {
     f.panes[pane].scroll = std.num.clamp<f32>(y, 0.0, f.max_scroll(pane))
+    if f.panes.len() < 2 { return }
+    if !f.linked {
+        for i in 0..f.panes.len() { f.panes[i].scroll = std.num.min<f32>(f.panes[i].scroll, f.max_scroll(i)) }
+        return
+    }
     if pane == 1 {
         for other in 0..f.panes.len() { if other != 1 { f.follow(1, other) } }
     } else {
@@ -498,17 +861,21 @@ priv fn FileDiff.follow(mut f: FileDiff, leader: u64, pane: u64) {
     if half <= 0.0 { return }
     let at = f.panes[leader].scroll
     let lines = f.panes[leader].text.lines.len()
-    let height = std.num.max<f32>(lines.to_f32() * f.line_h, f.page)
+    let height = std.num.max<f32>(f.rows(leader).to_f32() * f.line_h, f.page)
     // The level the panes line up at: mid-window, sliding to the edge near either end of the file.
     let level = 0.5 * std.num.min<f32>(at / half, 1.0) + 0.5 * std.num.max<f32>((at - (height - 1.5 * f.page)) / half, 0.0)
-    let line = (at + f.page * level) / f.line_h
+    let line = f.line_at(leader, at + f.page * level)
     let chunks = meld.chunks.between(f.changes, leader, pane)
     let other = meld.chunks.matching_line(chunks, line, lines, f.panes[pane].text.lines.len())
-    f.panes[pane].scroll = std.num.clamp<f32>(other * f.line_h - f.page * level, 0.0, f.max_scroll(pane))
+    f.panes[pane].scroll = std.num.clamp<f32>(f.height_at(pane, other) - f.page * level, 0.0, f.max_scroll(pane))
 }
 
 /// Keeps sideways scrolling within the longest line.
 pub fn FileDiff.limit_hscroll(mut f: FileDiff) {
+    if !(f.look.wrap is .Off) {
+        f.hscroll = 0.0
+        return
+    }
     let widest: u64 = 0
     for p in f.panes { for l in p.text.lines { if l.len() > widest { widest = l.len() } } }
     // Bytes, so tabs and wide letters are only roughly right; caret moves scroll exactly.
@@ -518,12 +885,13 @@ pub fn FileDiff.limit_hscroll(mut f: FileDiff) {
 /// Scrolls just enough to show the caret.
 pub fn FileDiff.reveal(mut f: FileDiff) {
     let p = f.panes[f.focus]
-    let y = p.caret.line.to_f32() * f.line_h
+    let y = f.row_of(f.focus, p.caret).to_f32() * f.line_h
     let scroll = p.scroll
-    let x = meld.fileview.cells(p.text.lines[p.caret.line], p.caret.col).to_f32() * f.cell_w
+    let x = f.x_of(f.focus, p.caret) * f.cell_w
     if y < scroll { scroll = y }
     if y + f.line_h > scroll + f.page { scroll = y + f.line_h - f.page }
     let margin = f.cell_w * 4.0
+    if !(f.look.wrap is .Off) { x = f.hscroll }
     if x < f.hscroll { f.hscroll = std.num.max<f32>(x - margin, 0.0) }
     if x + margin > f.hscroll + f.width { f.hscroll = x + margin - f.width }
     f.scroll_to(f.focus, scroll)
@@ -561,72 +929,162 @@ pub fn FileDiff.merge_all(mut f: FileDiff) {
     f.set_all(1, meld.chunks.merge_all(f.changes, f.panes[0].text.lines, f.panes[1].text.lines, f.panes[2].text.lines))
 }
 
+/// Brings every non-conflicting change from one neighbour into a pane.
+pub fn FileDiff.pull_all(mut f: FileDiff, from: u64, to: u64) {
+    f.set_all(to, meld.chunks.pull_all(f.changes, from, to, f.panes[from].text.lines, f.panes[to].text.lines))
+}
+
+/// Moves the words past the margin of the current line to a line of their own.
+pub fn FileDiff.break_line(mut f: FileDiff, margin: u64) {
+    let p = f.focus
+    let at = f.panes[p].caret
+    let line = f.panes[p].text.lines[at.line].clone()
+    if at.col != line.len() || meld.fileview.cells(line, line.len(), f.look.tab_width) <= margin { return }
+    let starts = meld.fileview.wrap(line, margin, true, f.look.tab_width)
+    if starts.len() < 2 { return }
+    let cut = starts[1]
+    let rest = line[cut..line.len()].clone()
+    f.place(p, meld.buffer.Pos { line: at.line, col: line[0..cut].trim_end().len() }, false)
+    f.place(p, meld.buffer.Pos { line: at.line, col: line.len() }, true)
+    f.insert("\n$rest")
+}
+
+/// What the Tab key types.
+pub fn FileDiff.tab_text(f: FileDiff) -> str {
+    if !f.look.spaces_for_tabs { return "\t" }
+    let p = f.panes[f.focus]
+    let n = f.look.tab_width - meld.fileview.cells(p.text.lines[p.caret.line], p.caret.col, f.look.tab_width) % f.look.tab_width
+    let out = ""
+    for _ in 0..n { out.push(" ") }
+    out
+}
+
 // ---- Finding ----
 
-/// The next match in `line` at or after byte `from`.
-pub fn FileDiff.match_in(f: FileDiff, line: str, from: u64) -> Option<u64> {
-    if f.query.is_empty() || from > line.len() { return .None }
-    if f.match_case { return (try line.find_from(f.query, from)).ok() }
-    (try std.text.ascii_lower_str(line).find_from(std.text.ascii_lower_str(f.query), from)).ok()
+/// Gets a search ready after the text or one of its options changed.
+pub fn FileDiff.set_query(mut f: FileDiff, query: str) {
+    f.query = query.clone()
+    f.finder = .None
+    f.message = ""
+    if query.is_empty() { return }
+    let pattern = if f.use_regex { query.clone() } else { literal(query) }
+    if !f.match_case { pattern = "(?i)$pattern" }
+    f.finder = (try regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime, word: f.whole_word })).ok()
+    if f.finder is .None { f.message = "This is not a valid regular expression" }
+}
+
+/// `text` as a pattern that matches only itself.
+priv fn literal(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let one = std.text.next_grapheme(text, i)
+        let c = text.byte(i)
+        if c < 128 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ' ' || c == '\t') { out.push("\\") }
+        out.push(text[i..one])
+        i = one
+    }
+    out
+}
+
+/// The next match in `line` that starts at or after byte `from`, as a range of bytes.
+pub fn FileDiff.match_in(f: FileDiff, line: str, from: u64) -> Option<(u64, u64)> {
+    let .Some(m) = f.finder else { return .None }
+    let at = from
+    while at <= line.len() {
+        let .Some(s) = m.find_bytes_at(line, at) else { return .None }
+        if s.hi > s.lo { return .Some((s.lo, s.hi)) }
+        // Patterns such as `x*` also match nothing at all.
+        if s.lo >= line.len() { return .None }
+        at = meld.buffer.next_char(line, s.lo)
+    }
+    .None
 }
 
 /// Selects the next (or previous) match, wrapping around the file.
 pub fn FileDiff.find(mut f: FileDiff, forward: bool) {
-    if f.query.is_empty() { return }
+    if f.finder is .None { return }
     let p = f.focus
     let (from, to) = f.selection(p)
     let n = f.panes[p].text.lines.len()
-    let hit: Option<meld.buffer.Pos> = .None
+    let hit: Option<(u64, u64, u64)> = .None
+    let wrapped = false
     for k in 0..n + 1 {
         let i = if forward { (to.line + k) % n } else { (from.line + n * 2 - k) % n }
         let line = f.panes[p].text.lines[i]
         if forward {
-            if f.match_in(line, if k == 0 { to.col } else { 0 }) is .Some(col) {
-                hit = .Some(meld.buffer.Pos { line: i, col })
-                break
-            }
+            if f.match_in(line, if k == 0 { to.col } else { 0 }) is .Some(m) { hit = .Some((i, m.0, m.1)) }
         } else {
             let limit = if k == 0 { from.col } else { line.len() + 1 }
             let at: u64 = 0
-            while f.match_in(line, at) is .Some(col) && col < limit {
-                hit = .Some(meld.buffer.Pos { line: i, col })
-                at = col + 1
+            while f.match_in(line, at) is .Some(m) && m.0 < limit {
+                hit = .Some((i, m.0, m.1))
+                at = m.1
             }
-            if hit is .Some(_) { break }
+        }
+        if hit is .Some(h) {
+            wrapped = if forward { h.0 < to.line || (k == n) } else { h.0 > from.line || (k == n) }
+            break
         }
     }
-    let .Some(at) = hit else {
+    let .Some(h) = hit else {
         f.message = "No match for “${f.query}”"
         return
     }
-    f.message = ""
-    f.place(p, at, false)
-    f.place(p, meld.buffer.Pos { col: at.col + f.query.len(), ..at }, true)
+    f.message = if wrapped { "The search went round to the ${if forward { "start" } else { "end" }}" } else { "" }
+    f.place(p, meld.buffer.Pos { line: h.0, col: h.1 }, false)
+    f.place(p, meld.buffer.Pos { line: h.0, col: h.2 }, true)
     f.reveal()
+}
+
+/// What takes the place of a match: the replacement, with `\\1` for the first group and so on when
+/// searching with regular expressions.
+priv fn FileDiff.swap_text(f: FileDiff, line: str, at: u64) -> str {
+    if !f.use_regex || !f.replacement.contains("\\") { return f.replacement.clone() }
+    let .Some(m) = f.finder else { return "" }
+    let .Some(c) = m.captures_at(line, at) else { return f.replacement.clone() }
+    let r = f.replacement
+    let out = ""
+    let i: u64 = 0
+    while i < r.len() {
+        if r.byte(i) == '\\' && i + 1 < r.len() {
+            let d = r.byte(i + 1)
+            if d >= '0' && d <= '9' {
+                if c.text(line, (d - '0').to_u64()) is .Some(t) { out.push(t) }
+                i += 2
+                continue
+            }
+            if d == '\\' { i += 1 }
+        }
+        let next = std.text.next_grapheme(r, i)
+        out.push(r[i..next])
+        i = next
+    }
+    out
 }
 
 /// Replaces the selected match, then selects the next one.
 pub fn FileDiff.replace(mut f: FileDiff) {
     let (from, to) = f.selection(f.focus)
-    let line = f.panes[f.focus].text.lines[from.line]
-    if from.line == to.line && to.col - from.col == f.query.len() && f.match_in(line, from.col) == .Some(from.col) {
-        let text = f.replacement.clone()
+    let line = f.panes[f.focus].text.lines[from.line].clone()
+    if from.line == to.line && f.match_in(line, from.col) == .Some((from.col, to.col)) {
+        let text = f.swap_text(line, from.col)
         f.insert(text)
     }
     f.find(true)
 }
 
 pub fn FileDiff.replace_all(mut f: FileDiff) {
-    if f.query.is_empty() { return }
+    if f.finder is .None { return }
     let count: u64 = 0
     let lines: Vec<str> = []
     for line in f.panes[f.focus].text.lines {
         let out = ""
         let at: u64 = 0
-        while f.match_in(line, at) is .Some(col) {
-            out.push(line[at..col])
-            out.push(f.replacement)
-            at = col + f.query.len()
+        while f.match_in(line, at) is .Some(m) {
+            out.push(line[at..m.0])
+            out.push(f.swap_text(line, m.0))
+            at = m.1
             count += 1
         }
         out.push(line[at..line.len()])

@@ -56,7 +56,23 @@ priv fn joined(lines: [str]) -> std.bytes.Bytes {
     out
 }
 
-priv fn pair(a: [str], b: [str], opts: diff.Options) -> Vec<Chunk> {
+/// Compares two panes piece by piece, starting anew at every pair of lines in `cuts`.
+priv fn pair(a: [str], b: [str], cuts: [(u64, u64)], opts: diff.Options) -> Vec<Chunk> {
+    let out: Vec<Chunk> = []
+    let a0: u64 = 0
+    let b0: u64 = 0
+    for k in 0..cuts.len() + 1 {
+        let (a1, b1) = if k < cuts.len() { cuts[k] } else { (a.len(), b.len()) }
+        for c in piece(a[a0..a1], b[b0..b1], opts) {
+            out.push(Chunk { tag: c.tag, a0: c.a0 + a0, a1: c.a1 + a0, b0: c.b0 + b0, b1: c.b1 + b0 })
+        }
+        a0 = a1
+        b0 = b1
+    }
+    out
+}
+
+priv fn piece(a: [str], b: [str], opts: diff.Options) -> Vec<Chunk> {
     let edits = diff.compare(joined(a), joined(b), opts, 0).edits
     let out: Vec<Chunk> = []
     let open: Option<Chunk> = .None
@@ -76,12 +92,13 @@ priv fn pair(a: [str], b: [str], opts: diff.Options) -> Vec<Chunk> {
     out
 }
 
-/// Compares pane 1 (`mid`) with pane 0 and, in a three-way comparison, with pane 2.
-pub fn compare(left: [str], mid: [str], right: [str], three: bool, opts: diff.Options) -> Vec<Change> {
-    let l = pair(mid, left, opts)
+/// Compares pane 1 (`mid`) with pane 0 and, in a three-way comparison, with pane 2. `sync` holds
+/// lines that must line up, as one line for each pane, in order.
+pub fn compare(left: [str], mid: [str], right: [str], three: bool, sync: [[u64; 3]], opts: diff.Options) -> Vec<Change> {
+    let l = pair(mid, left, [(s[1], s[0]) for s in sync], opts)
     let all: Vec<Change> = []
     if three {
-        all = merge(l, pair(mid, right, opts), left, right, opts)
+        all = merge(l, pair(mid, right, [(s[1], s[2]) for s in sync], opts), left, right, opts)
     } else {
         for c in l { all.push(Change { left: .Some(c) }) }
     }
@@ -167,6 +184,21 @@ priv fn overlap(l: [Chunk], r: [Chunk], left: [str], right: [str], opts: diff.Op
         left: .Some(Chunk { tag, a0, a1, b0: l0, b1: l1 })
         right: .Some(Chunk { tag, a0, a1, b0: r0, b1: r1 })
     }
+}
+
+/// Pane `to` with every change from its neighbour `from`, except conflicts.
+pub fn pull_all(changes: [Change], from: u64, to: u64, theirs: [str], ours: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let last: u64 = 0
+    for c in changes {
+        if c.is_conflict() { continue }
+        let .Some(k) = c.between(to, from) else { continue }
+        for s in ours[last..k.a0] { out.push(s.clone()) }
+        for s in theirs[k.b0..k.b1] { out.push(s.clone()) }
+        last = k.a1
+    }
+    for s in ours[last..ours.len()] { out.push(s.clone()) }
+    out
 }
 
 /// The middle pane with every non-conflicting change from both sides. Conflicts keep its own lines.

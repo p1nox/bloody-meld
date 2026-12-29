@@ -30,7 +30,9 @@ test "scanning finds what differs, and copying fixes it" {
         write("$top/a/sub/k", "k")?
         write("$top/b/sub/k", "k")?
         write("$top/a/.git/config", "secret")?
-        let d = DirDiff.new(["$top/a", "$top/b"], diff.Options {})
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.names = meld.prefs.name_filters()
+        d.rescan()
         finish(mut d)
         assert seen(d) == "sub:Modified mod.txt:Modified same.txt:Same"
         d.show.same = false
@@ -42,14 +44,14 @@ test "scanning finds what differs, and copying fixes it" {
         assert seen(d).starts_with("sub:Modified sub/deep:New")
         let deep = d.current() ?? 0
         assert d.nodes[deep].path == "sub/deep" && !d.replaces(deep, 1)
-        d.transfer(deep, 0, 1)
+        d.transfer([deep], 0, 1)
         finish(mut d)
         assert std.sys.Fs.read_text("$top/b/sub/deep/new.txt")? == "n\n"
         assert seen(d) == "sub:Same sub/deep:Same sub/k:Same mod.txt:Modified same.txt:Same"
         d.next_change(true)
         let file = d.current() ?? 0
         assert d.nodes[file].path == "mod.txt" && d.replaces(file, 0)
-        d.transfer(file, 1, 0)
+        d.transfer([file], 1, 0)
         finish(mut d)
         assert std.sys.Fs.read_text("$top/a/mod.txt")? == "two\n" && d.nodes[0].state is .Same
     }
@@ -64,13 +66,14 @@ test "text options apply to files, and three sides need all three" {
         write("$top/c/x", "a b\n")?
         write("$top/a/y", "")?
         write("$top/c/y", "")?
-        let d = DirDiff.new(["$top/a", "$top/b", "$top/c"], diff.Options {})
+        let d = DirDiff.new(["$top/a", "$top/b", "$top/c"])
+        d.rescan()
         finish(mut d)
         assert seen(d) == "x:Modified y:New"
         d.options.space = .Change
         d.rescan()
         finish(mut d)
-        assert seen(d) == "x:Same y:New"
+        assert seen(d) == "x:Filtered y:New"
     }
 }
 
@@ -82,7 +85,8 @@ test "a link to a parent folder doesn't loop, and a pipe is never read" {
         write("$top/b/f", "1")?
         assert run("ln", ["-s", "..", "$top/a/up"]) == ""
         assert run("mkfifo", ["$top/a/pipe", "$top/b/pipe"]) == ""
-        let d = DirDiff.new(["$top/a", "$top/b"], diff.Options {})
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
         finish(mut d)
         assert d.nodes.len() < 40
         assert seen(d) == "up:New f:Same pipe:Error"

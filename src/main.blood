@@ -1,45 +1,77 @@
 /// Bloody Meld: a visual diff and merge tool.
 namespace meld
 
-priv fn dark_mode() -> bool needs { std.sys.Process } {
-    let mac = std.os.target() is .MacOs
-    let cmd = std.sys.command(if mac { "/usr/bin/defaults" } else { "gsettings" })
-    let args: Vec<str> = if mac { ["read", "-g", "AppleInterfaceStyle"] } else { ["get", "org.gnome.desktop.interface", "color-scheme"] }
-    for a in args { std.sys.arg(mut cmd, a) }
-    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
-    std.text.ascii_lower_str(out.stdout).contains("dark")
-}
-
 priv fn shell(a: meld.app.App, mut sh: ui.app.Shell<ui.app.Main, meld.app.Msg>) {
-    let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: 1280.0, h: 820.0 }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask }
+    let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: a.prefs.width, h: a.prefs.height }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask }
     sh.window_with(ui.app.MAIN, "${a.tabs[a.cur].title()} – Bloody Meld", ui.app.WindowSpec { kind, theme: if a.dark { .Dark } else { .Light } })
     sh.on_close(.Do(.Quit))
     sh.on_change { i => .Resize { w: i.w, h: i.h } }
     sh.on_quit(.Do(.Quit))
+    sh.every("poll", std.time.seconds(1), .Poll)
+    // A timer rather than direct messages, so the window can draw and take input during a scan.
+    if a.tabs[a.cur].kind is .Dir && a.tabs[a.cur].dir.scanning() { sh.every("scan", std.time.millis(1), .Tick) }
+    // Each turn of the main loop looks whether the command that is running is done.
+    if !a.busy.is_empty() { sh.every("job", std.time.millis(150), .Tick) }
 }
 
-/// Opens everything the command line asked for.
-priv fn start(args: meld.cli.Args) -> meld.app.App needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let a = meld.app.App { dark: dark_mode(), w: 1280.0, h: 820.0 }
-    for i in 0..args.tabs.len() {
-        let opened = a.open(args.tabs[i])
-        if !opened || i > 0 { continue }
-        let t = a.cur
-        if a.tabs[t].kind is .File {
-            for k in 0..std.num.min<u64>(args.labels.len(), a.tabs[t].file.panes.len()) { a.tabs[t].file.panes[k].label = args.labels[k].clone() }
-            if args.auto_merge {
-                a.tabs[t].file.merge_all()
-                // On to the first conflict that is left.
-                a.tabs[t].file.start()
-            }
-            if !args.output.is_empty() { a.tabs[t].file.set_output(args.output) }
-        }
-        if args.auto_compare && (a.tabs[t].kind is .Dir | .Vc) { a.compare_all() }
-    }
-    if a.tabs.is_empty() { a.tabs.push(meld.app.Tab {}) }
-    a.cur = 0
-    a.layout()
+/// A window showing what the command line asked for.
+priv fn start(args: meld.cli.Args, move prefs: meld.prefs.Prefs, keep: bool) -> meld.app.App needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let a = meld.app.App { w: prefs.width, h: prefs.height, pt: prefs.font_size, keep }
+    a.options.ignore_blank = prefs.ignore_blank
+    a.prefs = move prefs
+    a.follow_system()
+    a.begin(args)
     a
+}
+
+/// A dialog for choosing a file or folder. `.Err` says why there is none.
+priv fn choose(want: meld.app.Want) -> Result<str, str> needs { std.sys.Process, ui.desktop.Host } {
+    let folder = want is .Slot { slot: _, folder: true }
+    if meld.app.on_mac() {
+        if want is .Input {
+            let to = ui.desktop.save_file(ui.desktop.SaveFileOptions {}) catch { _ => .None }
+            return .Ok(to ?? "")
+        }
+        let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: !folder, can_choose_directories: folder }) catch { _ => .None }
+        return .Ok(if picked is .Some(files) && files.len() > 0 { files[0].clone() } else { "" })
+    }
+    // The window library has no dialogs on Linux, so use the desktop's own.
+    // shortcut: the window doesn't redraw while the dialog is open, run it like a pull if that looks bad
+    let gnome: Vec<str> = ["zenity", "--file-selection"]
+    if folder { gnome.push("--directory") }
+    if want is .Input { gnome.push("--save") }
+    let kde: Vec<str> = ["kdialog", if folder { "--getexistingdirectory" } else if want is .Input { "--getsavefilename" } else { "--getopenfilename" }]
+    for words in [gnome.clone(), kde.clone()] {
+        let cmd = std.sys.command(words[0])
+        for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
+        if (try std.sys.Process.run_status(cmd)).ok() is .Some(out) { return .Ok(out.stdout.trim().clone()) }
+    }
+    .Err("Install zenity or kdialog to choose files, or type the path")
+}
+
+/// A command started for the window, and what it was.
+struct Running { child: std.sys.IoChild, dir: str, command: str }
+
+/// Keeps a command, stopping one that was there already.
+priv fn swap(mut running: Option<Running>, move next: Running) needs { std.sys.Process } {
+    match move std.mem.replace(mut running, .Some(move next)) {
+        .Some(old) => stop(move old)
+        .None => {}
+    }
+}
+
+priv fn stop(move r: Running) needs { std.sys.Process } {
+    let Running { child, dir: _, command: _ } = move r
+    child.abort()
+}
+
+priv fn launch(job: meld.app.Job) -> Running needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(job.argv[0])
+    for i in 1..job.argv.len() { std.sys.arg(mut cmd, job.argv[i]) }
+    cmd.cwd = job.dir.clone()
+    // In its own session: without a terminal to ask in, it fails instead of waiting for a password.
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true })?
+    Running { child: move child, dir: job.dir.clone(), command: std.text.join(job.argv, " ") }
 }
 
 pub fn main() -> u8 {
@@ -58,18 +90,28 @@ pub fn main() -> u8 {
             let _ = try std.sys.Stdio.write_out("bloody-meld ${meld.cli.VERSION}\n")
             return 0
         }
-        let a = start(args)
+        // Before any window opens, see if there is one already.
+        if args.newtab && !args.tabs.is_empty() && meld.app.hand_over(args) { return 0 }
+        let (prefs, problem) = meld.prefs.load()
+        let a = start(args, move prefs, true)
+        a.notice = move problem
+        a.layout()
+        defer a.clean_up()
         let r = ui.app.Runner.open<ui.app.Main, meld.app.Msg>()
         defer r.close()
+        let code: u8 = 0
         let started = false
+        let font = ""
+        let running: Option<Running> = .None
         while r.next(mut a, shell, |_id, s, mut v| meld.view.draw(s, mut v), |mut s, move m, mut cmds| s.on(move m, mut cmds)) {
             if !r.is_open(ui.app.MAIN) {
                 std.sys.Stdio.eprintln("bloody-meld: couldn't open a window")
-                return 1
+                code = 1
+                break
             }
             if !started {
                 started = true
-                let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: 0 }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
+                let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: a.cur }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
             }
             let host = r.window_handle(ui.app.MAIN)
             if a.copied is .Some(text) {
@@ -84,13 +126,79 @@ pub fn main() -> u8 {
             }
             if a.browse is .Some(want) {
                 a.browse = .None
-                let options = ui.desktop.OpenFileOptions { can_choose_files: !want.1, can_choose_directories: want.1 }
-                let picked = ui.desktop.open_files(options) catch { _ => .None }
-                if picked is .Some(files) && files.len() > 0 {
-                    let _ = r.send(mut a, ui.app.MAIN, .Browsed { slot: want.0, path: files[0].clone() }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
+                match choose(want) {
+                    .Ok(path) => { let _ = r.send(mut a, ui.app.MAIN, .Browsed { want, path: path.clone() }, |mut s, move m, mut cmds| s.on(move m, mut cmds)) }
+                    .Err(why) => a.notice = why.clone()
+                }
+                r.invalidate(ui.app.MAIN)
+            }
+            if a.prefs.font != font {
+                font = a.prefs.font.clone()
+                a.face = ui.FACE_MONO
+                a.ratio = 0.602
+                a.font_note = ""
+                if !font.is_empty() {
+                    let _ = r.with_window(ui.app.MAIN) { mut w =>
+                        let wide = w.measure_text("0000000000", 100.0, 0, font) / 1000.0
+                        let thin = w.measure_text("iiiiiiiiii", 100.0, 0, font) / 1000.0
+                        if !w.font(ui.FACE_USER, font, 0) || wide < 0.2 {
+                            a.font_note = "There is no font called $font here, so the usual one is used."
+                        } else if (wide - thin).abs() > 0.01 {
+                            a.font_note = "$font isn't a fixed-width font, so the usual one is used."
+                        } else {
+                            a.face = ui.FACE_USER
+                            a.ratio = wide
+                        }
+                    }
+                }
+                a.layout()
+                r.invalidate(ui.app.MAIN)
+            }
+            let fresh = false
+            let _ = r.with_window(ui.app.MAIN) { mut w =>
+                for id in a.dropped { w.release_image(id) }
+                a.dropped.clear()
+                for t in mut a.tabs { for one in mut t.pictures.all {
+                    if one.pixels.is_empty() { continue }
+                    one.id = w.upload_image(one.pixels, one.w, one.h)
+                    one.pixels = []
+                    fresh = true
+                } }
+            }
+            if fresh {
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
+            if a.job is .Some(job) && running is .None {
+                match try launch(job) {
+                    .Ok(begun) => swap(mut running, move begun)
+                    .Err(e) => { let _ = r.send(mut a, ui.app.MAIN, .Ran { dir: job.dir.clone(), command: std.text.join(job.argv, " "), ok: false, out: "$e" }, |mut s, move m, mut cmds| s.on(move m, mut cmds)) }
+                }
+                a.job = .None
+            }
+            if move std.mem.replace(mut running, .None) is .Some(run) {
+                let state = try run.child.wait_within(0)
+                if state is .Ok(.None) {
+                    swap(mut running, move run)
+                } else {
+                    let Running { child, dir, command } = move run
+                    let (ok, out) = match try child.close() { .Ok(o) => (o.status is .Code { code: 0 }, o.stdout.clone()), .Err(e) => (false, "$e") }
+                    let _ = r.send(mut a, ui.app.MAIN, .Ran { dir: move dir, command: move command, ok, out: move out }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
                 }
             }
         }
-        0
+        // Closing the window stops a pull or push that is still running.
+        match move running {
+            .Some(run) => stop(move run)
+            .None => {}
+        }
+        if code == 0 {
+            // Another window may have changed the settings since: only add the size to them.
+            let (now, _problem) = meld.prefs.load()
+            now.width = a.w
+            now.height = a.h
+            let _ = now.save()
+        }
+        code
     }
 }

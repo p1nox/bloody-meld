@@ -6,9 +6,12 @@ pub const VERSION: str = "0.1.0"
 pub const USAGE: str = """
 Usage:
   bloody-meld                                 Start with an empty window
-  bloody-meld <file|folder>                   Show what changed under Git
+  bloody-meld <file|folder>                   Show what changed under version control
   bloody-meld <file> <file> [<file>]          Compare two or three files
   bloody-meld <folder> <folder> [<folder>]    Compare two or three folders
+  bloody-meld <comparison.meldcmp>            Open a comparison saved by Meld
+
+Pictures are shown side by side, and archives (zip, tar) are compared as folders.
 
 Use @blank for an empty side.
 
@@ -18,12 +21,13 @@ Options:
       --auto-merge       Merge everything that doesn't conflict when opening three files
   -a, --auto-compare     Compare every changed file when opening folders
       --diff=FILE ...    Open one more tab with these two or three files (repeatable)
-  -n, --newtab, -u       Accepted so other tools' Meld settings work; they do nothing
+  -n, --newtab           Open in a window that is already there
+  -u                     Accepted so other tools' Meld settings work; it does nothing
       --version          Show the version
   -h, --help             Show this help
 """
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Args {
     /// One entry per tab.
     pub tabs: Vec<Vec<str>> = []
@@ -31,6 +35,7 @@ pub struct Args {
     pub output: str = ""
     pub auto_merge: bool = false
     pub auto_compare: bool = false
+    pub newtab: bool = false
     pub help: bool = false
     pub version: bool = false
 }
@@ -62,7 +67,8 @@ pub fn parse(argv: [str]) -> Args fails { Usage } {
             "--" => only_paths = true
             "-h" | "--help" => out.help = true
             "--version" => out.version = true
-            "-n" | "--newtab" | "-u" | "--unified" => {}
+            "-n" | "--newtab" => out.newtab = true
+            "-u" | "--unified" => {}
             "-a" | "--auto-compare" => out.auto_compare = true
             "--auto-merge" => out.auto_merge = true
             "-L" | "--label" | "-o" | "--output" => {

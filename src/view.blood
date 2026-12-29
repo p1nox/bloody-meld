@@ -5,25 +5,31 @@ priv fn ink(c: ui.Color, pt: f32, face: u8) -> ui.Style { ui.Style { font: ui.Fo
 
 pub fn draw(a: meld.app.App, mut v: ui.View<meld.app.Msg>) {
     let p = meld.theme.palette(a.dark)
+    p.code = a.face
     let t = a.tabs[a.cur]
     let ground = v.style(ui.Style { bg: .Some(p.ui.bg) })
     v.stack("window", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.col("root", ui.Box { h: .Fill }) { mut v =>
-            if a.modal is .None {
+            if a.modal is .None && a.menu is .None {
                 for (key, mods, cmd) in meld.app.shortcuts() { v.key(key, mods, .Do(cmd)) }
                 if a.finding { v.key(.Escape, ui.Mods {}, .Cancel) }
             }
             toolbar(mut v, a, p)
             tab_strip(mut v, a, p)
-            if a.finding && t.kind is .File { findbar(mut v, a, p) }
+            banner(mut v, a, p)
+            if a.finding { findbar(mut v, a, p) }
             v.col("body", ui.Box { h: .Fill }) { mut v => match t.kind {
                 .File => meld.fileview.draw(mut v, t.file, p, a.pt, a.w, a.finding, a.dragging) { move m => .File(move m) }
                 .Dir => folder(mut v, a, p)
-                .Vc => git(mut v, a, p)
+                .Vc => versions(mut v, a, p)
                 .New => form(mut v, a, p)
+                .Picture => pictures(mut v, a, p)
+                .Prefs => settings(mut v, a, p)
+                .Keys => keys(mut v, p)
             } }
             status(mut v, a, p)
         }
+        menu(mut v, a, p)
         dialog(mut v, a, p)
     }
 }
@@ -38,6 +44,26 @@ priv fn toggle(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, 
     let kind: ui.kit.ButtonKind = if on { .Secondary } else { .Ghost }
     ui.kit.button(mut v, label, if on { "✓ $label" } else { label }, ui.kit.ButtonStyle { kind, size: .Sm }, p.kit, .Do(cmd))
     v.describe_switch(on)
+}
+
+priv fn menu_button(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, which: meld.app.Which) {
+    v.row(label, ui.Box { w: .Fixed { pt: meld.app.MENU - 2.0 }, h: .Hug }) { mut v =>
+        ui.kit.button(mut v, "open", "$label ▾", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Do(.Menu { which }))
+    }
+}
+
+/// A line that says something about the whole tab, with what can be done about it.
+priv fn banner(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let .Some(b) = a.banner() else { return }
+    let st = v.style(ui.Style { bg: .Some(p.inline), pad: ui.Insets.xy(12.0, 0.0), clip_children: true })
+    v.row("banner", ui.Box { h: .Fixed { pt: meld.app.BANNER }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        let text = v.style(ink(p.ui.text, 13.0, ui.FACE_REGULAR))
+        v.text_box("text", b.0, .Fill, .Hug, text)
+        v.describe_live_polite()
+        if !b.1.is_empty() { ui.kit.button(mut v, "act", b.1, ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(b.2)) }
+        // A changed file stays a problem until it is read again or saved.
+        if !(b.2 is .Refresh) { ui.kit.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Do(.Hush)) }
+    }
 }
 
 priv fn gap(mut v: ui.View<meld.app.Msg>, key: str) { v.spacer(key, .Fixed { pt: 10.0 }, .Fixed { pt: 1.0 }) }
@@ -75,11 +101,6 @@ priv fn toolbar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pal
                 tool(mut v, p, "Copy right →", .PushRight)
                 tool(mut v, p, "Trash", .Trash)
                 tool(mut v, p, "Reload", .Refresh)
-                gap(mut v, "g3")
-                toggle(mut v, p, "Same", t.dir.show.same, .ShowSame)
-                toggle(mut v, p, "Modified", t.dir.show.modified, .ShowModified)
-                toggle(mut v, p, "New files", t.dir.show.new, .ShowNew)
-                toggle(mut v, p, "Hide ignored", t.dir.filtered, .Filter)
             }
             .Vc => {
                 tool(mut v, p, "Compare", .Open)
@@ -88,11 +109,25 @@ priv fn toolbar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pal
                 tool(mut v, p, "Unstage", .Unstage)
                 tool(mut v, p, "Revert", .Revert)
                 gap(mut v, "g2")
+                tool(mut v, p, "Pull", .Pull)
+                tool(mut v, p, "Push", .Push)
                 tool(mut v, p, "Reload", .Refresh)
             }
+            .Picture => {
+                tool(mut v, p, "Zoom in", .ZoomIn)
+                tool(mut v, p, "Zoom out", .ZoomOut)
+                tool(mut v, p, "Fit", .ZoomReset)
+                tool(mut v, p, "Reload", .Refresh)
+            }
+            .Prefs | .Keys => {}
         }
         v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
-        tool(mut v, p, if a.dark { "Light" } else { "Dark" }, .Theme)
+        // `App.run` opens each menu under its button, so these have a fixed width.
+        let some = t.kind is .File | .Dir | .Vc
+        if some { menu_button(mut v, p, "Actions", .Changes) }
+        if t.kind is .File | .Dir { menu_button(mut v, p, "Filters", .Filters) } else if some { v.spacer("none", .Fixed { pt: meld.app.MENU - 2.0 }, .Fixed { pt: 1.0 }) }
+        menu_button(mut v, p, "View", .View)
+        menu_button(mut v, p, "More", .More)
     }
 }
 
@@ -149,19 +184,27 @@ priv fn input(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, key: str, lab
 }
 
 priv fn findbar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
-    let f = a.tabs[a.cur].file
+    let t = a.tabs[a.cur]
+    let f = t.file
+    let names = t.kind is .Dir
+    // The buttons need about 620 points.
+    let field = std.num.clamp<f32>((a.w - 640.0) / 2.0, 140.0, 220.0)
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
     v.row("findbar", ui.Box { h: .Fixed { pt: meld.app.FINDBAR }, gap: 6.0, align: .Center, style: st }) { mut v =>
-        input(mut v, p, "query", "Find", f.query, .Fixed { pt: 240.0 }, .Query)
+        input(mut v, p, "query", if names { "Find a name" } else { "Find" }, if names { t.dir.query } else { f.query }, .Fixed { pt: field }, .Query)
         v.on_key(.Enter, ui.Mods {}, .Do(.FindNext))
         v.on_key(.Enter, ui.Mods { shift: true }, .Do(.FindPrev))
-        tool(mut v, p, "Find previous", .FindPrev)
-        tool(mut v, p, "Find next", .FindNext)
-        toggle(mut v, p, "Match case", f.match_case, .MatchCase)
-        input(mut v, p, "replacement", "Replace with", f.replacement, .Fixed { pt: 240.0 }, .Replacement)
-        v.on_key(.Enter, ui.Mods {}, .Do(.Replace))
-        tool(mut v, p, "Replace", .Replace)
-        tool(mut v, p, "Replace all", .ReplaceAll)
+        tool(mut v, p, "Previous", .FindPrev)
+        tool(mut v, p, "Next", .FindNext)
+        if !names {
+            toggle(mut v, p, "Match case", f.match_case, .MatchCase)
+            toggle(mut v, p, "Whole word", f.whole_word, .WholeWord)
+            toggle(mut v, p, "Regex", f.use_regex, .Regex)
+            input(mut v, p, "replacement", "Replace with", f.replacement, .Fixed { pt: field }, .Replacement)
+            v.on_key(.Enter, ui.Mods {}, .Do(.Replace))
+            tool(mut v, p, "Replace", .Replace)
+            tool(mut v, p, "Replace all", .ReplaceAll)
+        }
         v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
         ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Cancel)
     }
@@ -172,14 +215,15 @@ priv fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one
 priv fn status(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
     let t = a.tabs[a.cur]
     let (left, right) = match t.kind {
-        .New => ("", "")
+        .New | .Prefs | .Keys => ("", "")
+        .Picture => (if t.pictures.same { "The pictures are the same file" } else { "The pictures differ" }, "${(t.pictures.scale(a.w / std.num.max<u64>(t.pictures.all.len(), 1).to_f32(), a.page()) * 100.0).round().to_u64()}%")
         .File => {
             let f = t.file
             let pane = f.panes[f.focus]
             let same = f.changes.is_empty()
             let n = f.conflicts()
             let state = if same { "The files are the same" } else { "${count(f.changes.len(), "change")}${if n > 0 { ", ${count(n, "conflict")}" } else { "" }}" }
-            let col = meld.fileview.cells(pane.text.lines[pane.caret.line], pane.caret.col) + 1
+            let col = meld.fileview.cells(pane.text.lines[pane.caret.line], pane.caret.col, f.look.tab_width) + 1
             (if f.message.is_empty() { state } else { f.message.clone() }, "Line ${pane.caret.line + 1}, column $col    ${pane.text.encoding.name()}    ${pane.text.eol.name()}")
         }
         .Dir => {
@@ -190,7 +234,11 @@ priv fn status(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
             let state = if d.scanning() { "Comparing… ${d.next} of ${d.queue.len()}" } else if differ == 0 { "The folders are the same" } else { "${count(differ, "file")} differ" }
             (if !at.is_empty() { at } else if d.message.is_empty() { state } else { d.message.clone() }, "")
         }
-        .Vc => (if t.vc.message.is_empty() { count(t.vc.items.len(), "changed file") } else { t.vc.message.clone() }, "On ${t.vc.branch}")
+        .Vc => {
+            let where = if t.vc.branch.is_empty() { "" } else { "On ${t.vc.branch}" }
+            let state = if !a.busy.is_empty() { "Running ${a.busy}…" } else if t.vc.message.is_empty() { count(t.vc.items.len(), "file") } else { t.vc.message.clone() }
+            (state, if t.vc.waiting.is_empty() { where } else { "${t.vc.waiting}    $where" })
+        }
     }
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(10.0, 5.0), clip_children: true })
     v.row("status", ui.Box { h: .Fixed { pt: meld.app.STATUS }, style: st }) { mut v =>
@@ -210,12 +258,14 @@ priv fn cell(mut v: ui.View<meld.app.Msg>, text: str, x: f32, y: f32, w: f32, co
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, meld.list.ROW), color, font })
 }
 
-priv fn to_row(row: u64, rows: u64, side: u64) -> ui.Reply<meld.app.Msg> {
-    .Send(.Row { row: std.num.min<u64>(row, std.num.max<u64>(rows, 1) - 1), side, open: false })
+priv fn to_row(row: u64, rows: u64, side: u64, pick: meld.list.Pick) -> ui.Reply<meld.app.Msg> {
+    .Send(.Row { row: std.num.min<u64>(row, std.num.max<u64>(rows, 1) - 1), side, open: false, pick })
 }
 
 /// A list's keys and pointer, shared by both lists.
 priv fn list_event(a: meld.app.App, e: ui.InputEvent, list: meld.list.List, rows: u64, sides: u64) -> ui.Reply<meld.app.Msg> {
+    let t = a.tabs[a.cur]
+    let pick: meld.list.Pick = if e.mods.shift { .Range } else if e.mods.cmd || e.mods.ctrl { .Toggle } else { .One }
     let side = if sides > 1 { a.tabs[a.cur].dir.side } else { 0 }
     let page = std.num.max<u64>((a.page() / meld.list.ROW).to_u64(), 2) - 1
     match e.kind {
@@ -224,38 +274,51 @@ priv fn list_event(a: meld.app.App, e: ui.InputEvent, list: meld.list.List, rows
             if row >= rows { return .Take }
             let hit = std.num.min<u64>((e.x / (e.rect.w / sides.to_f32())).to_u64(), sides - 1)
             if sides > 1 && clicks == 1 {
-                let d = a.tabs[a.cur].dir
+                let d = t.dir
                 let node = d.rows()[row]
                 let x = e.x - hit.to_f32() * (e.rect.w / sides.to_f32())
                 if d.is_dir(node) && x < fold_x(d.nodes[node].depth) + 16.0 { return .Send(.Fold { row }) }
             }
-            .Send(.Row { row, side: hit, open: clicks == 2 })
+            if sides == 1 && clicks == 1 && t.vc.rows[row].item is .None && e.x >= VC_NAME && e.x < VC_NAME + t.vc.rows[row].depth.to_f32() * 16.0 + 16.0 { return .Send(.Fold { row }) }
+            .Send(.Row { row, side: hit, open: clicks == 2, pick })
+        }
+        .Down { button: .Right, clicks: _ } => {
+            let row = ((e.y + list.scroll) / meld.list.ROW).to_u64()
+            if row >= rows { return .Take }
+            let hit = std.num.min<u64>((e.x / (e.rect.w / sides.to_f32())).to_u64(), sides - 1)
+            .Send(.RowMenu { row, side: hit, x: e.rect.x + e.x, y: e.rect.y + e.y })
         }
         .Wheel { dx: _, dy, precise: _ } => .Send(.Scroll { dy })
         .Key { key, repeat: _ } => {
             if e.mods.cmd || e.mods.opt || e.mods.ctrl { return .Pass }
             match key {
-                .Up => to_row(std.num.max<u64>(list.row, 1) - 1, rows, side)
-                .Down => to_row(list.row + 1, rows, side)
-                .PageUp => to_row(list.row - std.num.min<u64>(list.row, page), rows, side)
-                .PageDown => to_row(list.row + page, rows, side)
-                .Home => to_row(0, rows, side)
-                .End => to_row(rows, rows, side)
+                .Up => to_row(std.num.max<u64>(list.row, 1) - 1, rows, side, pick)
+                .Down => to_row(list.row + 1, rows, side, pick)
+                .PageUp => to_row(list.row - std.num.min<u64>(list.row, page), rows, side, pick)
+                .PageDown => to_row(list.row + page, rows, side, pick)
+                .Home => to_row(0, rows, side, pick)
+                .End => to_row(rows, rows, side, pick)
                 .Enter | .Space => .Send(.Do(.Open))
                 .Left | .Right => {
-                    if sides < 2 { return .Pass }
+                    if sides < 2 {
+                        if list.row < rows && t.vc.rows[list.row].item is .None && t.vc.closed.contains(t.vc.rows[list.row].path) == (key is .Right) { return .Send(.Fold { row: list.row }) }
+                        return .Take
+                    }
                     let d = a.tabs[a.cur].dir
                     let .Some(node) = d.current() else { return .Take }
                     if d.is_dir(node) && d.nodes[node].open != (key is .Right) { return .Send(.Fold { row: list.row }) }
                     .Take
                 }
-                .Delete => if sides > 1 { .Send(.Do(.Trash)) } else { .Pass }
+                .Delete => .Send(.Do(.Trash))
                 _ => .Pass
             }
         }
         _ => .Pass
     }
 }
+
+/// Where the names start in the version control list.
+const VC_NAME: f32 = 220.0
 
 priv fn fold_x(depth: u64) -> f32 { 8.0 + (depth.to_f32() - 1.0) * 16.0 }
 
@@ -273,6 +336,19 @@ priv fn size_of(n: u64) -> str {
 
 test "sizes" { assert size_of(999) == "999 B" && size_of(1250) == "1.3 kB" && size_of(5_000_000) == "5.0 MB" }
 
+/// Permissions as `ls -l` writes them.
+priv fn mode_text(mode: u16) -> str {
+    let out = ""
+    let letters = ["r", "w", "x"]
+    for i in 0..9u64 {
+        let bit = 256u64 >> i.to_u32()
+        out.push(if mode.to_u64() & bit != 0 { letters[i % 3] } else { "-" })
+    }
+    out
+}
+
+test "permissions" { assert mode_text(420) == "rw-r--r--" && mode_text(493) == "rwxr-xr-x" }
+
 priv fn heads(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, names: [str], w: f32, on: u64) {
     let st = v.style(ui.Style { bg: .Some(p.gutter) })
     v.row("heads", ui.Box { h: .Fixed { pt: meld.fileview.HEADER }, style: st }) { mut v =>
@@ -287,7 +363,7 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
     let d = a.tabs[a.cur].dir
     let n = d.roots.len()
     let w = a.w / n.to_f32()
-    heads(mut v, p, d.roots, w, d.side)
+    heads(mut v, p, [d.label(i) for i in 0..n], w, d.side)
     let rows = d.rows()
     let clip = v.style(ui.Style { clip_children: true })
     v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
@@ -295,7 +371,7 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
         let last = std.num.min<u64>(first + (a.page() / meld.list.ROW).to_u64() + 2, rows.len())
         for r in first..last {
             let y = r.to_f32() * meld.list.ROW - d.list.scroll
-            if r == d.list.row {
+            if d.list.has(r) {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, a.w, meld.list.ROW), fill: p.selection.scale_alpha(0.55) })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.side.to_f32() * w, y, w, meld.list.ROW), fill: p.selection })
             }
@@ -304,22 +380,27 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
         for r in first..last {
             let node = d.nodes[rows[r]]
             let y = r.to_f32() * meld.list.ROW - d.list.scroll
-            let color = match node.state { .Same => p.ui.text, .Modified => p.changed_ink, .New => p.new_ink, .Error => p.error_ink, .Pending => p.dim }
+            let color = match node.state { .Same | .Filtered => p.ui.text, .Modified => p.changed_ink, .New => p.new_ink, .Error => p.error_ink, .Pending => p.dim }
             for s in 0..n {
                 let x = s.to_f32() * w
                 let left = fold_x(node.depth)
+                // Narrow panes show names only.
+                let look = a.prefs.folders
                 let wide = w > 420.0
-                let name_w = w - left - 22.0 - (if wide { 220.0 } else { 0.0 })
+                let mode_w: f32 = if wide && look.permissions { 90.0 } else { 0.0 }
+                let date_w: f32 = if wide && look.date { 132.0 } else { 0.0 }
+                let size_w: f32 = if wide && look.size { 74.0 } else { 0.0 }
+                let name_w = w - left - 22.0 - mode_w - date_w - size_w
                 match node.sides[s] {
                     .None => cell(mut v, "– ${fit(node.name, name_w)}", x + left + 16.0, y, name_w, p.dim.with_alpha(0.55), false, false)
                     .Some(side) => {
                         let dir = side.kind is .Dir
                         if dir { cell(mut v, if node.open { "▾" } else { "▸" }, x + left, y, 16.0, p.dim, false, false) }
-                        cell(mut v, fit(if dir { "${node.name}/" } else { node.name }, name_w), x + left + 16.0, y, name_w, color, !(node.state is .Same | .Pending), false)
-                        if wide {
-                            if !dir { cell(mut v, size_of(side.size), x + w - 215.0, y, 70.0, p.dim, false, true) }
-                            cell(mut v, side.when, x + w - 135.0, y, 125.0, p.dim, false, true)
-                        }
+                        let name = "${d.name_on(rows[r], s)}${if dir { "/" } else { "" }}${if side.link.is_empty() { "" } else { " → ${side.link}" }}${if node.state is .Filtered { "  (same once filtered)" } else { "" }}"
+                        cell(mut v, fit(name, name_w), x + left + 16.0, y, name_w, color, !(node.state is .Same | .Filtered | .Pending), false)
+                        if size_w > 0.0 && !dir { cell(mut v, size_of(side.size), x + w - 6.0 - date_w - mode_w - size_w, y, size_w - 4.0, p.dim, false, true) }
+                        if mode_w > 0.0 { cell(mut v, mode_text(side.mode), x + w - 6.0 - date_w - mode_w, y, mode_w - 4.0, p.dim, false, true) }
+                        if date_w > 0.0 { cell(mut v, side.when, x + w - 6.0 - date_w, y, date_w - 4.0, p.dim, false, true) }
                     }
                 }
             }
@@ -332,46 +413,71 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
 }
 
 priv fn state_name(s: meld.dirdiff.State) -> str {
-    match s { .Pending => "not compared yet", .Same => "same", .Modified => "modified", .New => "only on some sides", .Error => "error" }
+    match s { .Pending => "not compared yet", .Same => "same", .Filtered => "same once filtered", .Modified => "modified", .New => "only on some sides", .Error => "error" }
 }
 
 /// Cuts a name that can't fit in `w` points, keeping its end.
 priv fn fit(s: str, w: f32) -> str { meld.fileview.tail(s, std.num.max<f32>(w / 7.2, 4.0).to_u64()) }
 
-priv fn git(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
-    let vc = a.tabs[a.cur].vc
-    heads(mut v, p, [vc.root.clone()], a.w, 0)
+priv fn versions(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let t = a.tabs[a.cur]
+    let vc = t.vc
+    let staging = vc.system is .Git
+    heads(mut v, p, [std.path.join(vc.root, vc.sub)], a.w, 0)
     let clip = v.style(ui.Style { clip_children: true })
-    v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
+    v.col("list", ui.Box { h: .Fixed { pt: a.page() }, style: clip }) { mut v =>
         let first = (vc.list.scroll / meld.list.ROW).to_u64()
-        let last = std.num.min<u64>(first + (a.page() / meld.list.ROW).to_u64() + 2, vc.items.len())
+        let last = std.num.min<u64>(first + (a.page() / meld.list.ROW).to_u64() + 2, vc.rows.len())
         for r in first..last {
             let y = r.to_f32() * meld.list.ROW - vc.list.scroll
-            if r == vc.list.row { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, a.w, meld.list.ROW), fill: p.selection }) }
+            if vc.list.has(r) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, a.w, meld.list.ROW), fill: p.selection }) }
         }
         for r in first..last {
-            let it = vc.items[r]
+            let row = vc.rows[r]
             let y = r.to_f32() * meld.list.ROW - vc.list.scroll
-            let color = match it.kind { .Modified | .Renamed => p.changed_ink, .Added => p.new_ink, .Deleted | .Conflict => p.error_ink, .Untracked => p.dim }
-            cell(mut v, kind_name(it.kind), 12.0, y, 90.0, color, true, false)
-            cell(mut v, stage_name(it), 106.0, y, 110.0, p.dim, false, false)
-            cell(mut v, if it.from == it.path { it.path } else { "${it.from} → ${it.path}" }, 220.0, y, a.w - 230.0, p.ui.text, false, false)
+            let x = VC_NAME + row.depth.to_f32() * 16.0
+            let .Some(i) = row.item else {
+                cell(mut v, if vc.closed.contains(row.path) { "▸" } else { "▾" }, x, y, 16.0, p.dim, false, false)
+                cell(mut v, "${row.name}/", x + 16.0, y, a.w - x - 20.0, p.ui.text, false, false)
+                continue
+            }
+            let it = vc.items[i]
+            let color = match it.kind { .Modified | .Renamed => p.changed_ink, .Added => p.new_ink, .Deleted | .Conflict => p.error_ink, .Untracked | .Ignored => p.dim, .Normal => p.ui.text }
+            cell(mut v, kind_name(it.kind), 12.0, y, 90.0, color, !(it.kind is .Normal), false)
+            if staging && !(it.kind is .Normal | .Ignored) { cell(mut v, stage_name(it), 106.0, y, 110.0, p.dim, false, false) }
+            let name = "${row.name}${if it.folder { "/" } else { "" }}${if it.from == it.path { "" } else { " (was ${it.from})" }}${if it.note.is_empty() { "" } else { "   ${it.note}" }}"
+            cell(mut v, name, if vc.show.flat { x } else { x + 16.0 }, y, a.w - x - 20.0, p.ui.text, false, false)
         }
-        if vc.items.is_empty() { cell(mut v, "Nothing has changed since the last commit", 16.0, 12.0, 500.0, p.dim, false, false) }
+        if vc.rows.is_empty() { cell(mut v, "Nothing has changed since the last commit", 16.0, 12.0, 500.0, p.dim, false, false) }
     }
-    v.describe(ui.SELECTABLE, vc.current().map { move i => "${vc.items[i].path}, ${kind_name(vc.items[i].kind)}, ${stage_name(vc.items[i])}" } ?? "")
+    let said = if vc.list.row < vc.rows.len() { vc.current().map { move i => "${vc.items[i].path}, ${kind_name(vc.items[i].kind)}, ${stage_name(vc.items[i])}" } ?? "folder ${vc.rows[vc.list.row].path}" } else { "" }
+    v.describe(ui.SELECTABLE, said)
     v.describe_label("Changed files")
-    v.on_input { move e => list_event(a, e, vc.list, vc.items.len(), 1) }
+    v.on_input { move e => list_event(a, e, vc.list, vc.rows.len(), 1) }
+    if a.prefs.git.console {
+        let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(10.0, 6.0), clip_children: true })
+        v.col("console", ui.Box { h: .Fixed { pt: meld.app.CONSOLE }, style: st }) { mut v =>
+            let text = v.style(ink(p.dim, 12.0, ui.FACE_MONO))
+            let from = vc.log.len() - std.num.min<u64>(vc.log.len(), 7)
+            if vc.log.is_empty() { v.text("none", "Commands and what they print show up here", text) }
+            for i in from..vc.log.len() { v.col_ix(i, ui.Box { h: .Fixed { pt: 16.0 } }) { mut v => v.text("line", vc.log[i], text) } }
+        }
+    }
+    let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0) })
+    v.row("note_title", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, style: st }) { mut v =>
+        let title = v.style(ink(p.dim, 12.0, ui.FACE_REGULAR))
+        v.text("text", "Commit message", title)
+    }
+    v.col("note", ui.Box { h: .Fixed { pt: meld.app.NOTE - 22.0 } }) { mut v => meld.fileview.draw_note(mut v, t.file, p, a.pt, a.w, a.dragging) { move m => .File(move m) } }
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0) })
     v.row("commit", ui.Box { h: .Fixed { pt: meld.app.FINDBAR }, gap: 8.0, align: .Center, style: st }) { mut v =>
-        input(mut v, p, "comment", "Commit message", vc.comment, .Fill, .Comment)
-        v.on_key(.Enter, ui.Mods {}, .Do(.Commit))
-        ui.kit.button(mut v, "go", "Commit staged files", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Do(.Commit))
+        v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+        ui.kit.button(mut v, "go", if staging { "Commit staged files" } else { "Commit selected files" }, ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Do(.Commit))
     }
 }
 
 priv fn kind_name(k: meld.vc.Kind) -> str {
-    match k { .Modified => "Modified", .Added => "Added", .Deleted => "Deleted", .Renamed => "Renamed", .Untracked => "New", .Conflict => "Conflict" }
+    match k { .Modified => "Modified", .Added => "Added", .Deleted => "Deleted", .Renamed => "Renamed", .Untracked => "New", .Conflict => "Conflict", .Normal => "", .Ignored => "Ignored" }
 }
 
 priv fn stage_name(it: meld.vc.Item) -> str {
@@ -388,23 +494,21 @@ priv fn form(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palett
         v.text("title", "New comparison", title)
         v.describe_heading()
         let help = v.style(ink(p.dim, 13.0, ui.FACE_REGULAR))
-        v.text("help", "Give two or three files or folders. With only one, you see what changed under Git.", help)
+        v.text("help", "Give two or three files or folders. With only one, you see what changed under version control.", help)
         let labels: [str; 3] = ["First file or folder", "Second", "Third (optional)"]
         let fields: [meld.app.Field; 3] = [.Path1, .Path2, .Path3]
         for i in 0..3u64 {
             v.row_at("path", i, ui.Box { h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center }) { mut v =>
                 input(mut v, p, "field", labels[i], t.paths[i], .Fill, fields[i])
                 v.on_key(.Enter, ui.Mods {}, .Compare)
-                // The window library has file dialogs on macOS only.
-                if meld.app.on_mac() {
-                    ui.kit.button(mut v, "file", "File…", ui.kit.ButtonStyle {}, p.kit, .Browse { slot: i, folder: false })
-                    ui.kit.button(mut v, "folder", "Folder…", ui.kit.ButtonStyle {}, p.kit, .Browse { slot: i, folder: true })
-                }
+                ui.kit.button(mut v, "file", "File…", ui.kit.ButtonStyle {}, p.kit, .Browse { want: .Slot { slot: i, folder: false } })
+                ui.kit.button(mut v, "folder", "Folder…", ui.kit.ButtonStyle {}, p.kit, .Browse { want: .Slot { slot: i, folder: true } })
             }
         }
         v.row("go", ui.Box { gap: 8.0 }) { mut v =>
             ui.kit.button(mut v, "compare", "Compare", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Compare)
             ui.kit.button(mut v, "blank", "Blank comparison", ui.kit.ButtonStyle {}, p.kit, .CompareBlank)
+            ui.kit.button(mut v, "recent", "Recent comparisons", ui.kit.ButtonStyle {}, p.kit, .Do(.Menu { which: .Recent }))
         }
         if !t.message.is_empty() {
             let bad = v.style(ink(p.error_ink, 13.0, ui.FACE_REGULAR))
@@ -417,15 +521,30 @@ priv fn form(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palett
 // ---- Dialogs ----
 
 priv fn dialog(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
-    let title = match a.modal { .None => return, .Confirm { act: _, title, body: _, yes: _, can_save: _ } => title.clone(), .Path { pane: _ } => "Save as", .Line => "Go to line" }
+    let title = match a.modal {
+        .None => return
+        .Confirm { act: _, title, body: _, yes: _, other: _ } => title.clone()
+        .Path { pane: _ } => "Save as", .Line => "Go to line", .Patch { from: _, to: _ } => "Copy or save as a patch", .About => "Bloody Meld ${meld.cli.VERSION}"
+    }
     ui.kit.dialog(mut v, "dialog", true, title, p.kit, .Cancel) { mut v =>
         let text = v.style(ink(p.dim, 13.0, ui.FACE_REGULAR))
         match a.modal {
             .None => {}
-            .Confirm { act: _, title: _, body, yes: _, can_save: _ } => v.text_box("body", body, .Fill, .Hug, text)
-            .Path { pane: _ } => {
-                input(mut v, p, "input", "File path", a.input, .Fill, .Input)
-                v.on_key(.Enter, ui.Mods {}, .Submit)
+            .Confirm { act: _, title: _, body, yes: _, other: _ } => v.text_box("body", body, .Fill, .Hug, text)
+            .About => v.text_box("body", "A visual diff and merge tool for Linux and macOS: Meld, rewritten in Blood. Like Meld, it is free software under the GNU General Public License.", .Fill, .Hug, text)
+            .Path { pane: _ } => path_input(mut v, a, p)
+            .Patch { from, to } => {
+                let f = a.tabs[a.cur].file
+                let say = "From ${short(f, from)} to ${short(f, to)}"
+                v.text_box("body", say, .Fill, .Hug, text)
+                v.row("sides", ui.Box { gap: 8.0 }) { mut v =>
+                    ui.kit.button(mut v, "turn", "Reverse", ui.kit.ButtonStyle { size: .Sm }, p.kit, .PatchSide { from: to, to: from })
+                    if f.panes.len() == 3 {
+                        let base = std.num.min<u64>(from, to) == 0
+                        ui.kit.button(mut v, "pair", if base { "Middle and right instead" } else { "Left and middle instead" }, ui.kit.ButtonStyle { size: .Sm }, p.kit, if base { .PatchSide { from: 1, to: 2 } } else { .PatchSide { from: 0, to: 1 } })
+                    }
+                }
+                path_input(mut v, a, p)
             }
             .Line => {
                 input(mut v, p, "input", "Line number", a.input, .Fill, .Input)
@@ -434,15 +553,32 @@ priv fn dialog(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
         }
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
             v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
-            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, p.kit, .Cancel)
+            ui.kit.button(mut v, "cancel", if a.modal is .About { "Close" } else { "Cancel" }, ui.kit.ButtonStyle {}, p.kit, .Cancel)
             match a.modal {
-                .Confirm { act: _, title: _, body: _, yes, can_save } => {
-                    ui.kit.button(mut v, "yes", yes, ui.kit.ButtonStyle { kind: .Danger }, p.kit, .Submit)
-                    if can_save { ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .SaveFirst) }
+                .Confirm { act, title: _, body: _, yes, other } => {
+                    let safe = act.safe()
+                    if safe && !other.is_empty() { ui.kit.button(mut v, "other", other, ui.kit.ButtonStyle {}, p.kit, .Other) }
+                    ui.kit.button(mut v, "yes", yes, ui.kit.ButtonStyle { kind: if safe { .Primary } else { .Danger } }, p.kit, .Submit)
+                    if !safe && !other.is_empty() { ui.kit.button(mut v, "other", other, ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Other) }
                 }
                 .Path { pane: _ } => ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
-                _ => ui.kit.button(mut v, "yes", "Go", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                .Patch { from: _, to: _ } => {
+                    ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle {}, p.kit, .PatchCopy)
+                    ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                }
+                .Line => ui.kit.button(mut v, "yes", "Go", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                _ => {}
             }
         }
+    }
+}
+
+priv fn short(f: meld.filediff.FileDiff, i: u64) -> str { meld.fileview.tail(f.panes[i].name(), 40) }
+
+priv fn path_input(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    v.row("path", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        input(mut v, p, "input", "File path", a.input, .Fill, .Input)
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        ui.kit.button(mut v, "browse", "Choose…", ui.kit.ButtonStyle { size: .Sm }, p.kit, .Browse { want: .Input })
     }
 }

@@ -10,7 +10,7 @@ test "used as a merge tool: merges what it can, keeps the conflict, saves to the
         std.sys.write_text("$dir/theirs", "1\ntheirs\n3\n4\n5\nsix\n7\n")?
         std.sys.write_text("$dir/merged", "<<<<<<< markers\n")?
         let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/merged", "-L", "Mine"])?
-        let a = start(args)
+        let a = start(args, meld.prefs.Prefs {}, false)
         let t = a.cur
         assert a.tabs[t].file.panes[0].name() == "Mine" && a.tabs[t].file.panes[1].name() == "$dir/merged"
         assert a.tabs[t].file.conflicts() == 1 && a.tabs[t].file.current() == .Some(0) && a.tabs[t].file.modified()

@@ -1,0 +1,261 @@
+/// The parts of the window that aren't comparisons of text: menus, pictures, and the pages for
+/// preferences and keyboard shortcuts.
+namespace meld.view
+
+// ---- Menus ----
+
+priv fn menu(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let .Some(m) = a.menu else { return }
+    let entries = a.entries(m.which)
+    let tall = std.num.min<f32>(meld.app.menu_height(entries), a.h - 16.0)
+    let over = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("back", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.Cancel)
+        v.decorative()
+        let at = v.style(ui.Style { pad: ui.Insets { left: m.x, top: m.y, right: 0.0, bottom: 0.0 } })
+        v.col("place", ui.Box { w: .Fill, h: .Fill, style: at }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(p.ui.surface), border_w: 1.0, border: .Some(p.dim.with_alpha(0.4)), radius: 8.0
+                pad: ui.Insets.xy(5.0, 5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.3
+            })
+            v.col("panel", ui.Box { w: .Fixed { pt: meld.app.MENU_W }, h: .Fixed { pt: tall }, style: st }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Cancel)
+                v.scroll("items", ui.Box { h: .Fill }) { mut v =>
+                    for i in 0..entries.len() { menu_line(mut v, p, i, entries[i], m.at == .Some(i)) }
+                }
+            }
+            let said = m.at.map { move i => if i < entries.len() { entries[i].label.clone() } else { "" } } ?? ""
+            v.describe(ui.SELECTABLE, said)
+            v.describe_label("Menu")
+            v.on_input { move e => match e.kind {
+                .Key { key: .Down, repeat: _ } => .Send(.MenuMove { down: true })
+                .Key { key: .Up, repeat: _ } => .Send(.MenuMove { down: false })
+                .Key { key: .Enter, repeat: _ } => .Send(.MenuPick)
+                .Key { key: .Space, repeat: _ } => .Send(.MenuPick)
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+priv fn menu_line(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, i: u64, e: meld.app.Entry, here: bool) {
+    if e.label.is_empty() {
+        let st = v.style(ui.Style { pad: ui.Insets.xy(6.0, 4.0) })
+        v.col_ix(i, ui.Box { h: .Fixed { pt: 9.0 }, style: st }) { mut v =>
+            let rule = v.style(ui.Style { bg: .Some(p.dim.with_alpha(0.3)) })
+            v.spacer_styled("rule", .Fill, .Fixed { pt: 1.0 }, rule)
+        }
+        return
+    }
+    v.stack_ix(i, ui.Box { h: .Fixed { pt: meld.app.MENU_ROW } }) { mut v =>
+        let .Some(cmd) = e.cmd else {
+            let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), ..ink(p.dim, 11.0, ui.FACE_SEMIBOLD) })
+            v.text("head", e.label, head)
+            return
+        }
+        let mark = if e.on == .Some(true) { "✓  " } else if e.on is .Some(_) { "     " } else { "" }
+        let color = if e.off { p.dim.with_alpha(0.55) } else { p.ui.text }
+        let base = ui.Style { pad: ui.Insets.xy(8.0, 4.0), radius: 5.0, ..ink(color, 13.0, ui.FACE_REGULAR) }
+        let label = "$mark${meld.fileview.tail(e.label, 44)}"
+        if e.off {
+            let st = v.style(base)
+            v.text("item", label, st)
+            v.describe(ui.DISABLED, "")
+        } else {
+            let st = v.style(ui.Style { bg: .Some(if here { p.selection } else { ui.Color.clear() }), hover_bg: .Some(p.ui.text.with_alpha(0.12)), ..base })
+            v.button_box("item", label, .Fill, .Fill, st, .Do(cmd))
+            if e.on is .Some(on) { v.describe_switch(on) }
+        }
+        let key = meld.app.keys_of(cmd)
+        if !key.is_empty() {
+            let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0) })
+            v.row("key", ui.Box { h: .Fill, style: st }) { mut v =>
+                v.decorative()
+                v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+                let dim = v.style(ink(p.dim, 11.0, ui.FACE_REGULAR))
+                v.text("text", key, dim)
+            }
+        }
+    }
+}
+
+// ---- Pictures ----
+
+priv fn pictures(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let all = a.tabs[a.cur].pictures
+    let n = all.all.len()
+    let w = a.w / std.num.max<u64>(n, 1).to_f32()
+    let page = a.page()
+    let scale = all.scale(w, page)
+    heads(mut v, p, ["${one.path}   ${one.w} × ${one.h}" for one in all.all], w, n)
+    v.row("list", ui.Box { h: .Fixed { pt: page } }) { mut v =>
+        for i in 0..n {
+            let one = all.all[i]
+            let clip = v.style(ui.Style { clip_children: true, border_w: 0.5, border: .Some(p.dim.with_alpha(0.3)) })
+            v.stack_at("side", i, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: clip }) { mut v =>
+                if !one.problem.is_empty() {
+                    let st = v.style(ui.Style { pad: ui.Insets.all(16.0), ..ink(p.dim, 13.0, ui.FACE_REGULAR) })
+                    v.text("problem", one.problem, st)
+                    return
+                }
+                let (iw, ih) = (one.w.to_f32() * scale, one.h.to_f32() * scale)
+                let at = v.style(ui.Style { pad: ui.Insets { left: (w - iw) / 2.0 + all.x, top: (page - ih) / 2.0 + all.y, right: 0.0, bottom: 0.0 } })
+                v.col("place", ui.Box { w: .Fill, h: .Fill, style: at }) { mut v =>
+                    v.image("picture", ui.Size { w: iw, h: ih }, one.id)
+                    v.describe_image(one.path)
+                }
+            }
+        }
+    }
+    v.describe(ui.SELECTABLE, "")
+    v.describe_label("Pictures")
+    v.on_input { move e => match e.kind {
+        .Wheel { dx, dy, precise: _ } => .Send(.Pan { dx, dy, zoom: e.mods.cmd || e.mods.ctrl })
+        _ => .Pass
+    } }
+}
+
+// ---- Preferences ----
+
+priv fn page(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, title: str, body: |mut ui.View<meld.app.Msg>| -> ()) {
+    v.scroll("page", ui.Box { h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets.all(28.0) })
+        v.col("form", ui.Box { h: .Hug, max_w: 860.0, gap: 8.0, style: st }) { mut v =>
+            let big = v.style(ink(p.ui.text, 20.0, ui.FACE_SEMIBOLD))
+            v.text("title", title, big)
+            v.describe_heading()
+            body(mut v)
+        }
+    }
+}
+
+priv fn head(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, text: str) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 2.0 }, ..ink(p.ui.text, 14.0, ui.FACE_SEMIBOLD) })
+    v.text(text, text, st)
+    v.describe_heading()
+}
+
+priv fn says(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, key: str, text: str) {
+    let st = v.style(ink(p.dim, 12.0, ui.FACE_REGULAR))
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+priv fn switch(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette, label: str, flag: meld.prefs.Flag) {
+    ui.kit.switch(mut v, label, label, a.prefs.on(flag), .Do(.Flip { flag }), p.kit)
+}
+
+priv fn stepper(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, value: str, what: meld.app.Number) {
+    v.row(label, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let st = v.style(ink(p.ui.text, 13.0, ui.FACE_REGULAR))
+        v.text_box("label", label, .Fixed { pt: 260.0 }, .Hug, st)
+        ui.kit.button(mut v, "less", "−", ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(.Step { what, up: false }))
+        v.describe_label("$label: less")
+        v.text_box("value", value, .Fixed { pt: 80.0 }, .Hug, st)
+        ui.kit.button(mut v, "more", "+", ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(.Step { what, up: true }))
+        v.describe_label("$label: more")
+    }
+}
+
+priv fn choice(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, options: [(str, bool, meld.app.Cmd)]) {
+    v.row(label, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        let st = v.style(ink(p.ui.text, 13.0, ui.FACE_REGULAR))
+        v.text_box("label", label, .Fixed { pt: 260.0 }, .Hug, st)
+        for (name, on, cmd) in options { toggle(mut v, p, name, on, cmd) }
+    }
+}
+
+priv fn entry(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, value: str, field: meld.app.Field) {
+    v.row(label, ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
+        let st = v.style(ink(p.ui.text, 13.0, ui.FACE_REGULAR))
+        v.text_box("label", label, .Fixed { pt: 260.0 }, .Hug, st)
+        input(mut v, p, "field", label, value, .Fill, field)
+    }
+}
+
+priv fn filters(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, list: [meld.prefs.Filter], text: bool) {
+    for i in 0..list.len {
+        v.row_at(if text { "text" } else { "name" }, i, ui.Box { h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center }) { mut v =>
+            toggle(mut v, p, if list[i].on { "On" } else { "Off" }, list[i].on, if text { .TextFilter { ix: i } } else { .NameFilter { ix: i } })
+            input(mut v, p, "label", "Name", list[i].name, .Fixed { pt: 180.0 }, .FilterName { text, ix: i })
+            input(mut v, p, "pattern", "Pattern", list[i].pattern, .Fill, .FilterPattern { text, ix: i })
+            ui.kit.button(mut v, "drop", "Remove", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Do(.DropFilter { text, ix: i }))
+        }
+        if text && !list[i].pattern.is_empty() && meld.filters.compile(list[i].pattern) is .None {
+            let bad = v.style(ink(p.error_ink, 12.0, ui.FACE_REGULAR))
+            v.col_at("bad", i, ui.Box { h: .Hug }) { mut v => v.text("why", "This is not a valid regular expression, so it does nothing", bad) }
+        }
+    }
+    v.row(if text { "add text" } else { "add name" }, ui.Box { h: .Hug }) { mut v => ui.kit.button(mut v, "add", "Add a filter", ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(.AddFilter { text })) }
+}
+
+priv fn settings(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let s = a.prefs
+    page(mut v, p, "Preferences") { mut v =>
+        head(mut v, p, "Look")
+        choice(mut v, p, "Colours", [("Like the system", s.theme is .System, .Theme { to: .System }), ("Light", s.theme is .Light, .Theme { to: .Light }), ("Dark", s.theme is .Dark, .Theme { to: .Dark })])
+        entry(mut v, p, "Font (empty for the usual one)", s.font, .Font)
+        if !a.font_note.is_empty() { says(mut v, p, "font help", a.font_note) }
+        stepper(mut v, p, "Text size", "${s.font_size.to_u64()}", .Font)
+
+        head(mut v, p, "Text")
+        stepper(mut v, p, "Width of a tab", "${s.look.tab_width}", .Tab)
+        switch(mut v, a, p, "Insert spaces instead of tabs", .SpacesForTabs)
+        choice(mut v, p, "Long lines", [("Scroll", s.look.wrap is .Off, .Wrap { to: .Off }), ("Wrap words", s.look.wrap is .Word, .Wrap { to: .Word }), ("Wrap anywhere", s.look.wrap is .Letter, .Wrap { to: .Letter })])
+        switch(mut v, a, p, "Colour code", .Syntax)
+        switch(mut v, a, p, "Show line numbers", .LineNumbers)
+        switch(mut v, a, p, "Mark the current line", .CurrentLine)
+        switch(mut v, a, p, "Show spaces and tabs", .Spaces)
+        switch(mut v, a, p, "Show the overview maps", .Map)
+        entry(mut v, p, "Other encodings to try", s.encodings, .Encodings)
+        says(mut v, p, "encodings help", "Separated by spaces, for files that aren't Unicode. For example: SHIFT_JIS WINDOWS-1251")
+        entry(mut v, p, "Open in this program", s.editor, .Editor)
+        says(mut v, p, "editor help", "{file} and {line} are filled in. Empty uses the system's own choice. For example: code -g {file}:{line}")
+
+        head(mut v, p, "Text filters")
+        says(mut v, p, "text help", "What these regular expressions match doesn't count as a difference. With groups, only the groups are left out.")
+        filters(mut v, p, s.text_filters, true)
+
+        head(mut v, p, "Hide files")
+        says(mut v, p, "name help", "Names to leave out of folder comparisons, as patterns separated by spaces.")
+        filters(mut v, p, s.name_filters, false)
+
+        head(mut v, p, "Folders")
+        switch(mut v, a, p, "Only compare size and date", .Shallow)
+        let dates = "exact"
+        for (ns, name) in meld.app.PRECISION { if ns == s.folders.precision_ns { dates = name.clone() } }
+        stepper(mut v, p, "Differences in date that don't matter", dates, .Dates)
+        switch(mut v, a, p, "Text filters decide what is the same", .FilterFiles)
+        switch(mut v, a, p, "Ignore case in names", .NameCase)
+        switch(mut v, a, p, "Ignore how accents are stored", .Accents)
+        switch(mut v, a, p, "Leave out symbolic links", .IgnoreLinks)
+        switch(mut v, a, p, "Show sizes", .SizeColumn)
+        switch(mut v, a, p, "Show dates", .DateColumn)
+        switch(mut v, a, p, "Show permissions", .ModeColumn)
+
+        head(mut v, p, "Version control")
+        switch(mut v, a, p, "Put your copy on the left", .LocalLeft)
+        switch(mut v, a, p, "Put your side of a conflict on the left", .LocalFirst)
+        switch(mut v, a, p, "Show a margin in commit messages", .Margin)
+        stepper(mut v, p, "Column of the margin", "${s.git.margin}", .Margin)
+        switch(mut v, a, p, "Break lines at the margin", .BreakLines)
+        switch(mut v, a, p, "Show the output of commands", .GitConsole)
+    }
+}
+
+// ---- Keyboard shortcuts ----
+
+priv fn keys(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette) {
+    page(mut v, p, "Keyboard shortcuts") { mut v =>
+        let all = meld.app.shortcuts()
+        for i in 0..all.len() {
+            v.row_at("key", i, ui.Box { gap: 8.0 }) { mut v =>
+                let name = v.style(ink(p.ui.text, 13.0, ui.FACE_REGULAR))
+                let dim = v.style(ink(p.dim, 13.0, ui.FACE_REGULAR))
+                v.text_box("name", meld.app.cmd_name(all[i].2), .Fixed { pt: 300.0 }, .Hug, name)
+                v.text("key", meld.app.key_text(all[i].0, all[i].1), dim)
+            }
+        }
+    }
+}

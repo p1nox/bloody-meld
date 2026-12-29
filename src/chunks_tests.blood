@@ -6,17 +6,17 @@ priv fn chars(s: str) -> Vec<str> {
     out
 }
 
-priv fn cmp3(l: str, m: str, r: str) -> Vec<Change> { compare(chars(l), chars(m), chars(r), true, diff.Options {}) }
+priv fn cmp3(l: str, m: str, r: str) -> Vec<Change> { compare(chars(l), chars(m), chars(r), true, [], diff.Options {}) }
 
 priv fn merged(l: str, m: str, r: str) -> str {
     std.text.join(merge_all(cmp3(l, m, r), chars(l), chars(m), chars(r)), "")
 }
 
 test "two panes: insert, delete and replace are seen from the asking pane" {
-    let c = compare(chars("abXd"), chars("abcd"), [], false, diff.Options {})
+    let c = compare(chars("abXd"), chars("abcd"), [], false, [], diff.Options {})
     assert c.len() == 1
     assert c[0].left == .Some(Chunk { tag: .Replace, a0: 2, a1: 3, b0: 2, b1: 3 })
-    let d = compare(chars("abd"), chars("abcd"), [], false, diff.Options {})
+    let d = compare(chars("abd"), chars("abcd"), [], false, [], diff.Options {})
     assert between(d, 1, 0)[0] == Chunk { tag: .Delete, a0: 2, a1: 3, b0: 2, b1: 2 }
     assert between(d, 0, 1)[0] == Chunk { tag: .Insert, a0: 2, a1: 2, b0: 2, b1: 3 }
 }
@@ -36,11 +36,11 @@ test "three panes: separate edits merge, clashing edits conflict, equal edits ag
 test "ignoring blank lines and spaces" {
     let a: Vec<str> = ["x", "", "y"]
     let b: Vec<str> = ["x", "y"]
-    assert compare(a, b, [], false, diff.Options {}).len() == 1
-    assert compare(a, b, [], false, diff.Options { ignore_blank: true }).is_empty()
+    assert compare(a, b, [], false, [], diff.Options {}).len() == 1
+    assert compare(a, b, [], false, [], diff.Options { ignore_blank: true }).is_empty()
     let c: Vec<str> = ["a  b"]
     let d: Vec<str> = ["a b"]
-    assert compare(c, d, [], false, diff.Options { space: .Change }).is_empty()
+    assert compare(c, d, [], false, [], diff.Options { space: .Change }).is_empty()
 }
 
 test "inline marks only what changed" {
@@ -75,7 +75,7 @@ priv fn some_text(mut random: std.Tape) -> str {
 test "pulling every chunk makes the panes equal" (seed: u64, mut random: std.Tape) {
     let l = some_text(mut random)
     let m = some_text(mut random)
-    let c = compare(chars(l), chars(m), [], false, diff.Options {})
+    let c = compare(chars(l), chars(m), [], false, [], diff.Options {})
     assert std.text.join(pull(between(c, 1, 0), chars(m), chars(l)), "") == l
     assert std.text.join(pull(between(c, 0, 1), chars(l), chars(m)), "") == m
 }

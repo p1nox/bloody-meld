@@ -2,16 +2,35 @@
 namespace meld.dirdiff
 
 @derive(Copy, Eq, Show)
-pub enum State { Pending, Same, Modified, New, Error }
+pub enum State {
+    Pending
+    Same
+    /// Different on disk, but not once filters and "ignore" options are applied.
+    Filtered
+    Modified
+    New
+    Error
+}
 
 /// What one side has under a name. `when` is its modification time, ready to show.
 @derive(Eq, Show)
-pub struct Side { pub kind: std.sys.FileKind, pub size: u64, pub when: str }
+pub struct Side {
+    pub kind: std.sys.FileKind
+    pub size: u64
+    pub when: str
+    /// The date in nanoseconds, for comparing.
+    pub ns: i64
+    pub mode: u16
+    /// Where a symbolic link points to; empty for anything else.
+    pub link: str = ""
+}
 
 pub struct Node {
     pub name: str
     /// The path below each root, empty for the roots themselves.
     pub path: str = ""
+    /// The path on each side when it isn't the same everywhere, as when case is ignored.
+    pub real: Vec<str> = []
     pub depth: u64 = 0
     pub parent: u64 = 0
     pub sides: Vec<Option<Side>>
@@ -29,10 +48,22 @@ pub struct DirDiff {
     pub roots: Vec<str> = []
     pub nodes: Vec<Node> = []
     pub show: Filter = Filter {}
-    /// Skip backups, version control folders, build output and other files Meld ignores.
-    pub filtered: bool = true
-    /// Line endings and blank lines don't count, as with Meld's text filters.
+    /// Files to leave out by name.
+    pub names: Vec<meld.prefs.Filter> = []
+    pub rules: meld.prefs.Folders = meld.prefs.Folders {}
+    pub filters: meld.filters.Text = meld.filters.Text {}
     pub options: diff.Options = diff.Options {}
+    /// What to call each side instead of its path, for archives.
+    pub labels: Vec<str> = []
+    /// Archives are unpacked copies: changing them would change nothing.
+    pub read_only: bool = false
+    /// An item waiting to be compared with another: its path and side.
+    pub mark: Option<(str, u64)> = .None
+    pub query: str = ""
+    /// Names left out or found twice, to show once the scan is done.
+    pub warnings: Vec<str> = []
+    pub hushed: bool = false
+    accents: Option<meld.accents.Table> = .None
     pub list: meld.list.List = meld.list.List {}
     pub side: u64 = 0
     pub message: str = ""
@@ -43,35 +74,28 @@ pub struct DirDiff {
     links: Vec<(u64, std.sys.FileId)> = []
 }
 
-const NAMES: str = "#*# .#* ~* *~ *.orig *.bak *.swp .DS_Store ._* .Spotlight-V100 .Trashes Thumbs.db Desktop.ini _MTN .bzr .svn .hg .fslckout _FOSSIL_ .fos CVS _darcs .git .osc *.pyc *.a *.obj *.o *.so *.la *.lib *.dll *.exe"
-
-/// Matches a name against a pattern with at most one `*`.
-priv fn matches(pattern: str, name: str) -> bool {
-    let .Some(star) = (try pattern.find("*")).ok() else { return name == pattern }
-    // `#*#` is the only pattern with text on both sides, and needs both.
-    name.len() + 1 >= pattern.len() && name.starts_with(pattern[0..star]) && name.ends_with(pattern[star + 1..pattern.len()])
-}
-
-pub fn ignored(name: str) -> bool {
-    for p in NAMES.split(" ") { if matches(p, name) { return true } }
-    false
-}
-
-test "the default filters" {
-    for n in ["#x#", ".#x", "a~", "b.orig", ".git", "x.pyc", ".DS_Store", "lib.so"] { assert ignored(n) }
-    for n in ["#x", "git", "a.py", "x.origin", "so", "Makefile"] { assert !ignored(n) }
-}
-
 // ---- Scanning ----
 
-pub fn DirDiff.new(move roots: Vec<str>, options: diff.Options) -> DirDiff needs { std.sys.Fs, std.sys.Clock } {
-    let d = DirDiff { roots: move roots, options }
-    d.rescan()
-    d
-}
+pub fn DirDiff.new(move roots: Vec<str>) -> DirDiff { DirDiff { roots: move roots } }
 
 pub fn DirDiff.path_of(d: DirDiff, node: u64, side: u64) -> str {
-    if d.nodes[node].path.is_empty() { d.roots[side].clone() } else { std.path.join(d.roots[side], d.nodes[node].path) }
+    let below = d.below(node, side)
+    if below.is_empty() { d.roots[side].clone() } else { std.path.join(d.roots[side], below) }
+}
+
+/// A row's path below the root of one side.
+priv fn DirDiff.below(d: DirDiff, node: u64, side: u64) -> str {
+    if d.nodes[node].real.is_empty() { d.nodes[node].path.clone() } else { d.nodes[node].real[side].clone() }
+}
+
+pub fn DirDiff.label(d: DirDiff, side: u64) -> str {
+    if side < d.labels.len() { d.labels[side].clone() } else { d.roots[side].clone() }
+}
+
+/// The name a row has on one side.
+pub fn DirDiff.name_on(d: DirDiff, node: u64, side: u64) -> str {
+    if d.nodes[node].real.is_empty() { return d.nodes[node].name.clone() }
+    (try std.path.file_name(d.nodes[node].real[side])).ok() ?? d.nodes[node].name.clone()
 }
 
 /// Metadata of what a path leads to. The standard `stat` stops at a link.
@@ -82,8 +106,9 @@ priv fn look(path: str) -> Option<Side> needs { std.sys.Fs, std.sys.Clock } {
     let st = follow(path) catch {
         std.sys.IoError { .. } => std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
     }
+    let link = if (try std.sys.Fs.lstat(path)).ok() is .Some(l) && l.kind is .Symlink { (try std.sys.Fs.read_link(path)).ok() ?? "?" } else { "" }
     let when = (try std.time.local(st.modified)).ok().map { move t => std.time.format_civil(t, "%Y-%m-%d %H:%M") } ?? ""
-    .Some(Side { kind: st.kind, size: st.len, when: move when })
+    .Some(Side { kind: st.kind, size: st.len, when: move when, ns: st.modified.ns, mode: st.mode, link: move link })
 }
 
 /// Starts over, keeping the folders that were open and the selected row.
@@ -97,6 +122,9 @@ pub fn DirDiff.rescan(mut d: DirDiff) needs { std.sys.Fs, std.sys.Clock } {
     d.next = 0
     d.links = []
     d.message = ""
+    d.warnings = []
+    d.list.more.clear()
+    d.accents = if d.rules.normalize { .Some(meld.accents.table()) } else { .None }
     // The open folders are read first, so the tree looks as it did before anything is compared.
     let i: u64 = 0
     while i < d.queue.len() {
@@ -124,9 +152,17 @@ pub fn DirDiff.is_dir(d: DirDiff, node: u64) -> bool {
     false
 }
 
+/// The form a name is compared in.
+priv fn DirDiff.key(d: DirDiff, name: str) -> str {
+    let out = name.clone()
+    if d.accents is .Some(t) { out = t.apart(name) }
+    if d.rules.ignore_case { std.text.lower(out) } else { out }
+}
+
 /// Lists a folder on every side that has it and adds one child per name.
 priv fn DirDiff.read(mut d: DirDiff, node: u64) needs { std.sys.Fs, std.sys.Clock } {
-    let names: Vec<str> = []
+    // For every name, as compared: what each side really calls it.
+    let found: std.Map<str, Vec<str>> = std.Map.new()
     for side in 0..d.roots.len() {
         if !(d.nodes[node].sides[side] is .Some(s) && s.kind is .Dir) { continue }
         let dir = d.path_of(node, side)
@@ -149,22 +185,50 @@ priv fn DirDiff.read(mut d: DirDiff, node: u64) needs { std.sys.Fs, std.sys.Cloc
             d.nodes[node].problem = "${listing.invalid.len()} names in here aren't valid UTF-8 and are left out"
             d.nodes[node].state = .Error
         }
-        for e in listing.entries { if !(d.filtered && ignored(e.name)) { names.push(e.name.clone()) } }
+        for e in listing.entries {
+            if meld.filters.hides(d.names, e.name) { continue }
+            if d.rules.ignore_links && e.kind is .Symlink { continue }
+            let key = d.key(e.name)
+            let names = found.lookup(key) ?? ["" for _ in d.roots]
+            if !names[side].is_empty() {
+                d.warnings.push("“${std.path.join(dir, e.name)}” is hidden by “${names[side]}”, which has the same name when case or accents are ignored")
+                continue
+            }
+            names[side] = e.name.clone()
+            found.insert(move key, move names)
+        }
     }
-    names.sort()
-    names.dedup()
+    let keys = found.keys_view().to_vec()
+    keys.sort()
     let dirs: Vec<u64> = []
     let files: Vec<u64> = []
-    for name in names {
-        let path = if d.nodes[node].path.is_empty() { name.clone() } else { std.path.join(d.nodes[node].path, name) }
-        let sides = [look(std.path.join(r, path)) for r in d.roots]
+    let stray: std.Map<str, str> = std.Map.new()
+    for key in keys {
+        let names = found.lookup(key) ?? []
+        // The first side that has it gives the row its name.
+        let name = ""
+        for n in names { if name.is_empty() { name = n.clone() } }
+        let path = child(d.nodes[node].path, name)
+        let same = d.nodes[node].real.is_empty()
+        for n in names { if !n.is_empty() && n != name { same = false } }
+        let real: Vec<str> = []
+        if !same { for s in 0..names.len() { real.push(child(d.below(node, s), if names[s].is_empty() { name } else { names[s] })) } }
+        let sides: Vec<Option<Side>> = []
+        for s in 0..d.roots.len() {
+            sides.push(if names[s].is_empty() { .None } else { look(std.path.join(d.roots[s], if same { path } else { real[s] })) })
+        }
+        let trimmed = name.trim().clone()
+        if stray.lookup(trimmed) is .Some(other) { d.warnings.push("“$path” and “$other” differ only in spaces around the name") }
+        stray.insert(move trimmed, name.clone())
         let id = d.nodes.len()
-        d.nodes.push(Node { name: name.clone(), path: move path, depth: d.nodes[node].depth + 1, parent: node, sides: move sides })
+        d.nodes.push(Node { name: move name, path: move path, real: move real, depth: d.nodes[node].depth + 1, parent: node, sides: move sides })
         if d.is_dir(id) { dirs.push(id) } else { files.push(id) }
     }
     dirs.append_cloned(files)
     d.nodes[node].children = move dirs
 }
+
+priv fn child(folder: str, name: str) -> str { if folder.is_empty() { name.clone() } else { std.path.join(folder, name) } }
 
 /// How much to read before letting the window draw again.
 const SLICE: u64 = 8_000_000
@@ -192,7 +256,9 @@ pub fn DirDiff.step(mut d: DirDiff) needs { std.sys.Fs, std.sys.Clock } {
 // shortcut: reads each pair of same-sized files whole, compare in blocks if people diff folders of huge files
 priv fn DirDiff.compare(mut d: DirDiff, node: u64) needs { std.sys.Fs } {
     let first: Option<u64> = .None
+    let first_ns: i64 = 0
     let sizes_differ = false
+    let dates_differ = false
     for s in d.nodes[node].sides {
         let .Some(x) = s else {
             d.nodes[node].state = .New
@@ -205,9 +271,15 @@ priv fn DirDiff.compare(mut d: DirDiff, node: u64) needs { std.sys.Fs } {
             return
         }
         if first is .Some(size) && size != x.size { sizes_differ = true }
+        if first is .Some(_) && d.rules.precision_ns > 0 && x.ns / d.rules.precision_ns != first_ns / d.rules.precision_ns { dates_differ = true }
         first = .Some(x.size)
+        first_ns = x.ns
     }
-    let loose = d.options.normalizes() || d.options.ignore_blank
+    if d.rules.shallow {
+        d.nodes[node].state = if sizes_differ || dates_differ { .Modified } else { .Same }
+        return
+    }
+    let loose = d.loose()
     if sizes_differ && !loose {
         d.nodes[node].state = .Modified
         return
@@ -224,17 +296,42 @@ priv fn DirDiff.compare(mut d: DirDiff, node: u64) needs { std.sys.Fs } {
         }
         if side == 0 {
             base = move bytes
-        } else if bytes != base && !(loose && same_text(base, bytes, d.options)) {
-            d.nodes[node].state = .Modified
-            return
+        } else if bytes != base {
+            if !loose || !d.same_text(base, bytes) {
+                d.nodes[node].state = .Modified
+                return
+            }
+            d.nodes[node].state = .Filtered
         }
     }
 }
 
-priv fn same_text(a: [u8], b: [u8], options: diff.Options) -> bool {
+/// Whether two files can count as the same without being equal.
+priv fn DirDiff.loose(d: DirDiff) -> bool { d.options.normalizes() || d.options.ignore_blank || (d.rules.filter_text && !d.filters.is_empty()) }
+
+priv fn DirDiff.same_text(d: DirDiff, a: [u8], b: [u8]) -> bool {
     let .Some(x) = meld.buffer.decode(a) else { return false }
     let .Some(y) = meld.buffer.decode(b) else { return false }
-    meld.chunks.compare(x.lines, y.lines, [], false, options).is_empty()
+    if d.rules.filter_text && !d.filters.is_empty() {
+        x.lines = d.filters.apply(x.lines).0
+        y.lines = d.filters.apply(y.lines).0
+    }
+    meld.chunks.compare(x.lines, y.lines, [], false, [], d.options).is_empty()
+}
+
+/// Something worth saying above the folders.
+pub fn DirDiff.note(d: DirDiff) -> str {
+    if d.hushed || d.scanning() { return "" }
+    if !d.warnings.is_empty() { return if d.warnings.len() == 1 { d.warnings[0].clone() } else { "${d.warnings[0]} (and ${d.warnings.len() - 1} more like this)" } }
+    for i in 0..d.roots.len() { for j in 0..i { if d.roots[i] == d.roots[j] { return "This folder is being compared with itself" } } }
+    if d.nodes.is_empty() || !(d.nodes[0].state is .Same | .Filtered) { return "" }
+    let out = if d.rules.shallow { "The folders look the same, but only sizes and dates were compared." } else { "The folders are the same." }
+    for f in d.names { if f.on {
+        out.push(" Some files may have been left out by the name filters.")
+        break
+    } }
+    if !d.rules.shallow && d.loose() { out.push(" Text that is ignored may be hiding differences.") }
+    out
 }
 
 /// Works out a folder's state from what is in it, then its parents'.
@@ -255,7 +352,8 @@ priv fn DirDiff.folder_state(d: DirDiff, node: u64) -> State {
     for c in d.nodes[node].children {
         match d.nodes[c].state {
             .Same => {}
-            .Pending => if state is .Same { state = .Pending }
+            .Filtered => if state is .Same { state = .Filtered }
+            .Pending => if state is .Same | .Filtered { state = .Pending }
             _ => return .Modified
         }
     }
@@ -276,7 +374,7 @@ priv fn DirDiff.settle_all(mut d: DirDiff) {
 
 priv fn DirDiff.shown(d: DirDiff, node: u64) -> bool {
     match d.nodes[node].state {
-        .Same => d.show.same
+        .Same | .Filtered => d.show.same
         .Modified => d.show.modified
         .New => d.show.new
         .Pending | .Error => true
@@ -308,7 +406,80 @@ pub fn DirDiff.current(d: DirDiff) -> Option<u64> {
 
 priv fn DirDiff.select(mut d: DirDiff, path: str) {
     let rows = d.rows()
-    for i in 0..rows.len() { if d.nodes[rows[i]].path == path { d.list.row = i } }
+    for i in 0..rows.len() {
+        if d.nodes[rows[i]].path == path {
+            d.list.row = i
+            d.list.more.clear()
+        }
+    }
+}
+
+/// The selected rows' nodes, leaving out what is inside another selected folder.
+pub fn DirDiff.chosen(d: DirDiff) -> Vec<u64> {
+    let rows = d.rows()
+    let all = [rows[r] for r in d.list.selected() if r < rows.len()]
+    let out: Vec<u64> = []
+    for n in all {
+        let inside = false
+        let up = n
+        while up != 0 {
+            up = d.nodes[up].parent
+            if up != 0 && all.contains(up) { inside = true }
+        }
+        if !inside { out.push(n) }
+    }
+    out
+}
+
+/// Opens or closes a folder and every folder in it.
+pub fn DirDiff.toggle_all(mut d: DirDiff, node: u64, open: bool) {
+    let stack: Vec<u64> = [node]
+    while (try stack.pop()).ok() is .Some(n) {
+        if d.is_dir(n) && (n != 0 || open) { d.nodes[n].open = open }
+        stack.append_cloned(d.nodes[n].children)
+    }
+}
+
+/// Moves to the next (or previous) row whose name contains the search text, opening folders on the way.
+pub fn DirDiff.find(mut d: DirDiff, forward: bool) {
+    let want = std.text.lower(d.query)
+    if want.is_empty() { return }
+    let order = [n for n in d.order() if n != 0 && d.shown(n)]
+    if order.is_empty() { return }
+    let at: u64 = 0
+    let here = d.current() ?? 0
+    for i in 0..order.len() { if order[i] == here { at = i } }
+    for k in 1..order.len() + 1 {
+        let n = order[if forward { (at + k) % order.len() } else { (at + order.len() * 2 - k) % order.len() }]
+        if std.text.lower(d.nodes[n].name).contains(want) {
+            d.message = ""
+            d.show_node(n)
+            return
+        }
+    }
+    d.message = "No name contains “${d.query}”"
+}
+
+/// Every node, in the order the tree lists them.
+priv fn DirDiff.order(d: DirDiff) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let stack: Vec<u64> = [0]
+    while (try stack.pop()).ok() is .Some(n) {
+        out.push(n)
+        push_kids(mut stack, d.nodes[n].children)
+    }
+    out
+}
+
+/// Opens the folders around a node and selects it.
+priv fn DirDiff.show_node(mut d: DirDiff, node: u64) {
+    let up = d.nodes[node].parent
+    while up != 0 {
+        d.nodes[up].open = true
+        up = d.nodes[up].parent
+    }
+    let path = d.nodes[node].path.clone()
+    d.select(path)
 }
 
 pub fn DirDiff.toggle(mut d: DirDiff, node: u64, open: bool) {
@@ -318,12 +489,7 @@ pub fn DirDiff.toggle(mut d: DirDiff, node: u64, open: bool) {
 /// Moves to the next (or previous) file that differs, opening folders on the way.
 pub fn DirDiff.next_change(mut d: DirDiff, forward: bool) {
     let from = d.current() ?? 0
-    let order: Vec<u64> = []
-    let stack: Vec<u64> = [0]
-    while (try stack.pop()).ok() is .Some(n) {
-        order.push(n)
-        push_kids(mut stack, d.nodes[n].children)
-    }
+    let order = d.order()
     let found: Option<u64> = .None
     let past = false
     for n in order {
@@ -339,14 +505,7 @@ pub fn DirDiff.next_change(mut d: DirDiff, forward: bool) {
         found = .Some(n)
         if forward { break }
     }
-    let .Some(n) = found else { return }
-    let up = d.nodes[n].parent
-    while up != 0 {
-        d.nodes[up].open = true
-        up = d.nodes[up].parent
-    }
-    let path = d.nodes[n].path.clone()
-    d.select(path)
+    if found is .Some(n) { d.show_node(n) }
 }
 
 // ---- Changing files ----
@@ -354,38 +513,50 @@ pub fn DirDiff.next_change(mut d: DirDiff, forward: bool) {
 /// Whether copying a row to side `to` would replace something there.
 pub fn DirDiff.replaces(d: DirDiff, node: u64, to: u64) -> bool { d.nodes[node].sides[to] is .Some(_) }
 
-/// Copies a row over what is there. Files only the other side has stay.
-pub fn DirDiff.transfer(mut d: DirDiff, node: u64, from: u64, to: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Copies rows over what is there. Files only the other side has stay. Stops at the first problem.
+pub fn DirDiff.transfer(mut d: DirDiff, nodes: [u64], from: u64, to: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let problem = ""
+    let done: u64 = 0
+    for n in nodes {
+        if d.nodes[n].sides[from] is .None { continue }
+        problem = d.copy_one(n, from, to)
+        if !problem.is_empty() { break }
+        done += 1
+    }
+    d.rescan()
+    d.message = if !problem.is_empty() { "Couldn't copy: $problem" } else { "Copied $done ${if done == 1 { "item" } else { "items" }}" }
+}
+
+priv fn DirDiff.copy_one(d: DirDiff, node: u64, from: u64, to: u64) -> str needs { std.sys.Fs, std.sys.Process } {
     let src = d.path_of(node, from)
     let dst = d.path_of(node, to)
-    let problem = ""
     try {
         if (try std.path.parent(dst)).ok() is .Some(up) { std.sys.Fs.make_dir_all(up)? }
         if d.nodes[node].sides[from] is .Some(s) && s.kind is .Dir {
             std.sys.Fs.make_dir_all(dst)?
             // `cp` keeps links as links; std can't make them.
-            problem = run("cp", ["-Rp", "--", "$src/.", dst.clone()])
-        } else {
-            let real = if std.sys.Fs.exists(dst)? { std.sys.Fs.resolve(dst)? } else { dst.clone() }
-            let _ = std.sys.Fs.copy_file(src, real)?
+            return run("cp", ["-Rp", "--", "$src/.", dst.clone()])
         }
-    } catch {
-        e => problem = "$e"
-    }
-    d.rescan()
-    d.message = if problem.is_empty() { "Copied $src" } else { "Couldn't copy: $problem" }
+        let real = if std.sys.Fs.exists(dst)? { std.sys.Fs.resolve(dst)? } else { dst.clone() }
+        let _ = std.sys.Fs.copy_file(src, real)?
+        ""
+    } catch { e => "$e" }
 }
 
-/// Moves a file or folder to the trash. It never deletes for good.
-pub fn DirDiff.trash(mut d: DirDiff, node: u64, side: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let path = d.path_of(node, side)
-    let problem = if std.os.target() is .MacOs { run("/usr/bin/trash", ["-s", path.clone()]) } else { run("gio", ["trash", "--", path.clone()]) }
+/// Moves files or folders to the trash. It never deletes for good.
+pub fn DirDiff.trash(mut d: DirDiff, nodes: [u64], side: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let problem = ""
+    for n in nodes { if problem.is_empty() && d.nodes[n].sides[side] is .Some(_) { problem = to_trash(d.path_of(n, side)) } }
     d.rescan()
-    d.message = if problem.is_empty() { "Moved to trash: $path" } else { "Couldn't move to trash: $problem" }
+    d.message = if problem.is_empty() { "Moved to the trash" } else { "Couldn't move to the trash: $problem" }
+}
+
+pub fn to_trash(path: str) -> str needs { std.sys.Process } {
+    if std.os.target() is .MacOs { run("/usr/bin/trash", ["-s", path.clone()]) } else { run("gio", ["trash", "--", path.clone()]) }
 }
 
 /// Runs a command and returns what went wrong, empty when nothing did.
-priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+pub fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for a in args { std.sys.arg(mut cmd, a) }
     let out = std.sys.Process.run_status(cmd) catch { e => return "$e" }

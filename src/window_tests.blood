@@ -14,17 +14,17 @@ priv fn hold(mut h: Held, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     cmds
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn Rig.input(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     r.scene.input_with(mut r.held, ev, show, hold)
     r.settle()
 }
 
-priv fn Rig.send(mut r: Rig, move m: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn Rig.send(mut r: Rig, move m: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     r.held.inbox.push(move m)
     r.settle()
 }
 
-priv fn Rig.settle(mut r: Rig) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn Rig.settle(mut r: Rig) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let i: u64 = 0
     let _ = r.scene.step_with(r.held, mut r.shell, ui.OutlineText {}, show)
     while i < r.held.inbox.len() {
@@ -49,10 +49,10 @@ priv fn Rig.settle(mut r: Rig) needs { std.sys.Fs, std.sys.Process, std.sys.Env,
     r.held.inbox.clear()
 }
 
-priv fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } { r.input(.Key { key, mods }) }
+pub fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } { r.input(.Key { key, mods }) }
 
 /// Presses the shortcut the window has for a command.
-priv fn Rig.press(mut r: Rig, cmd: Cmd) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn Rig.press(mut r: Rig, cmd: Cmd) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     for (key, mods, c) in shortcuts() {
         if c == cmd {
             r.key(key, mods)
@@ -61,12 +61,12 @@ priv fn Rig.press(mut r: Rig, cmd: Cmd) needs { std.sys.Fs, std.sys.Process, std
     }
 }
 
-priv fn Rig.click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn Rig.click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     r.input(.Down { x, y })
     r.input(.Up { x, y })
 }
 
-priv fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let a = App { w: 1280.0, h: 820.0 }
     if paths.len == 0 { a.tabs.push(Tab {}) } else { let _ = a.open(paths) }
     a.layout()
@@ -75,10 +75,10 @@ priv fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.En
     r
 }
 
-priv fn line(r: Rig, pane: u64, n: u64) -> str { r.held.app.tabs[r.held.app.cur].file.panes[pane].text.lines[n].clone() }
+pub fn line(r: Rig, pane: u64, n: u64) -> str { r.held.app.tabs[r.held.app.cur].file.panes[pane].text.lines[n].clone() }
 
 /// A fresh folder in the system's temporary folder.
-priv fn fresh() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+pub fn fresh() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-window-${std.sys.Clock.now()}"
     std.sys.Fs.make_dir_all(dir)?
     dir
@@ -138,7 +138,7 @@ test "unsaved work is never dropped without asking" {
         r.press(.PushRight)
         assert line(r, 1, 0) == "one"
         r.press(.CloseTab)
-        assert r.held.app.modal is .Confirm { act: .CloseTab { tab: 0 }, title: _, body: _, yes: _, can_save: true }
+        assert r.held.app.modal is .Confirm { act: .CloseTab { tab: 0 }, title: _, body: _, yes: _, other: "Save" }
         // Keys can't reach the text behind the dialog; Escape goes back to it.
         r.press(.Undo)
         assert line(r, 1, 0) == "one"
@@ -146,14 +146,15 @@ test "unsaved work is never dropped without asking" {
         assert r.held.app.modal is .None && r.held.app.tabs[0].file.modified()
         r.press(.Quit)
         assert !r.held.quit
-        r.send(.SaveFirst)
+        r.send(.Other)
         assert r.held.quit
         assert std.sys.Fs.read_text("$dir/b")? == "one\n" && !r.held.app.tabs[0].file.modified()
         r.press(.Undo)
         r.press(.CloseTab)
-        r.send(.Submit)
+        // Enter presses the button that loses nothing: here "Save".
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.modal is .None && std.sys.Fs.read_text("$dir/b")? == "two\n"
         assert r.held.app.tabs.len() == 1 && r.held.app.tabs[0].kind is .New
-        assert std.sys.Fs.read_text("$dir/b")? == "one\n"
     }
 }
 
@@ -168,12 +169,23 @@ test "saving under a name that exists asks first" {
         assert line(r, 0, 0) == "hello"
         r.press(.Save)
         assert r.held.app.modal is .Path { pane: 0 }
+        // The field has the keys already.
+        let had = r.held.app.input.clone()
+        r.input(.Commit { text: "x" })
+        assert r.held.app.input.len() == had.len() + 1
         r.send(.Edit { field: .Input, text: "$dir/there" })
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _ }, title: _, body: _, yes: _, other: _ }
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.modal is .None && std.sys.Fs.read_text("$dir/there")? == "keep"
+        // The keys are back in the text.
+        r.input(.Commit { text: "!" })
+        assert line(r, 0, 0) == "hello!"
+        r.press(.Save)
+        r.send(.Edit { field: .Input, text: "$dir/there" })
+        r.key(.Enter, ui.Mods {})
         r.send(.Submit)
-        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _ }, title: _, body: _, yes: _, can_save: _ }
-        assert std.sys.Fs.read_text("$dir/there")? == "keep"
-        r.send(.Submit)
-        assert std.sys.Fs.read_text("$dir/there")? == "hello"
+        assert std.sys.Fs.read_text("$dir/there")? == "hello!"
     }
 }
 
@@ -217,7 +229,7 @@ test "a folder comparison opens files, and copying over one asks first" {
         let r = rig(["$dir/a", "$dir/b"])
         while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
         r.press(.PushRight)
-        assert r.held.app.modal is .Confirm { act: .Transfer { node: _, from: 0, to: 1 }, title: _, body: _, yes: _, can_save: _ }
+        assert r.held.app.modal is .Confirm { act: .Transfer { nodes: _, from: 0, to: 1 }, title: _, body: _, yes: _, other: _ }
         r.key(.Escape, ui.Mods {})
         assert std.sys.Fs.read_text("$dir/b/f")? == "two\n"
         r.key(.Enter, ui.Mods {})

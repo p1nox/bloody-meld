@@ -1,0 +1,376 @@
+// The features that came with the second version, driven through the window.
+namespace meld.app
+
+priv fn files(dir: str, a: str, b: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$dir/a.txt", a)?
+    std.sys.write_text("$dir/b.txt", b)?
+}
+
+test "menus open, move past what can't be chosen, and run commands" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\nx\n", "one\ny\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        // Every menu can be drawn in every kind of tab.
+        for which in [Which.Changes, .Filters, .View, .More, .Pane, .Recent, .Encodings, .Messages] {
+            r.send(.Do(.Menu { which }))
+            assert r.held.app.menu is .Some(_)
+            r.key(.Escape, ui.Mods {})
+            assert r.held.app.menu is .None && r.held.app.tabs.len() == 1
+        }
+        r.send(.Do(.Menu { which: .View }))
+        r.key(.Down, ui.Mods {})
+        r.key(.Down, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.menu is .None && !r.held.app.prefs.look.line_numbers && !r.held.app.tabs[0].file.look.line_numbers
+        // In the left pane "Push left" is off, so the first choice is "Push right".
+        r.send(.Do(.Menu { which: .Changes }))
+        r.key(.Down, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert line(r, 1, 1) == "x"
+        // What a right click on a pane sends. A click elsewhere closes the menu.
+        r.send(.File(.Menu { pane: 1, pos: meld.buffer.Pos {}, x: 700.0, y: 300.0 }))
+        assert r.held.app.menu is .Some(m) && m.which is .Pane
+        r.click(1000.0, 700.0)
+        assert r.held.app.menu is .None
+    }
+}
+
+test "the pages for preferences and shortcuts, and settings reach open tabs" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "a long line of words to wrap\n# one\n", "a long line of words to wrap\n# two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.press(.Prefs)
+        r.send(.Do(.Keys))
+        r.press(.Prefs)
+        assert r.held.app.tabs.len() == 3 && r.held.app.cur == 1
+        r.send(.Do(.Step { what: .Tab, up: false }))
+        r.send(.Do(.AddFilter { text: true }))
+        r.send(.Edit { field: .FilterPattern { text: true, ix: 7 }, text: "#.*" })
+        r.send(.Do(.TextFilter { ix: 7 }))
+        assert r.held.app.tabs[0].file.look.tab_width == 7 && r.held.app.tabs[0].file.changes.is_empty()
+        r.send(.Tab { ix: 0 })
+        // The window says that filters may hide something, and offers to do without.
+        assert r.held.app.banner() is .Some(_)
+        r.send(.Do(.Unfilter))
+        assert r.held.app.tabs[0].file.changes.len() == 1 && r.held.app.banner() is .None
+        r.send(.Do(.Wrap { to: .Word }))
+        r.send(.Resize { w: 420.0, h: 500.0 })
+        assert r.held.app.tabs[0].file.rows(0) > 3
+        assert r.held.app.tabs[0].file.page == r.held.app.page()
+        r.send(.Do(.DropFilter { text: true, ix: 7 }))
+        assert r.held.app.prefs.text_filters.len() == 7
+    }
+}
+
+test "a file that changes on disk is noticed, and read again" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\n", "two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.send(.Poll)
+        assert r.held.app.banner() is .None
+        std.sys.write_text("$dir/b.txt", "three!\n")?
+        r.send(.Poll)
+        assert r.held.app.banner() is .Some(b) && b.2 is .Refresh
+        r.press(.Refresh)
+        assert line(r, 1, 0) == "three!" && r.held.app.banner() is .None
+    }
+}
+
+test "swapping, patches, read-only and sync points" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\n", "two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.press(.Swap)
+        assert line(r, 0, 0) == "two" && line(r, 1, 0) == "one"
+        r.send(.Do(.Patch))
+        r.send(.PatchCopy)
+        assert r.held.app.copied is .Some(p) && p.contains("-two\n+one\n") && r.held.app.modal is .None
+        r.send(.Do(.Patch))
+        r.send(.Edit { field: .Input, text: "$dir/out.patch" })
+        r.send(.PatchSide { from: 1, to: 0 })
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/out.patch")?.contains("-one\n+two\n")
+        r.send(.Do(.Lock))
+        r.click(400.0, TEXT_Y + 5.0)
+        r.input(.Commit { text: "!" })
+        r.press(.NextPane)
+        r.input(.Commit { text: "!" })
+        let f = r.held.app.tabs[0].file.panes.view_of()
+        assert f[0].modified() != f[1].modified()
+        r.press(.Swap)
+        assert !r.held.app.tabs[0].file.message.is_empty()
+    }
+}
+
+test "several rows at once, marking, and a name in the tree" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all("$dir/a/deep/er")?
+        std.sys.Fs.make_dir_all("$dir/b")?
+        for n in ["f1", "f2", "f3"] { std.sys.write_text("$dir/a/$n", "$n\n")? }
+        std.sys.write_text("$dir/a/deep/er/needle", "n\n")?
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        // Rows: deep, f1, f2, f3.
+        r.press(.SelectAll)
+        assert r.held.app.tabs[0].dir.chosen().len() == 4
+        r.send(.Row { row: 1, side: 0, open: false, pick: .One })
+        r.key(.Down, ui.Mods { shift: true })
+        r.press(.PushRight)
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert std.sys.Fs.exists("$dir/b/f1")? && std.sys.Fs.exists("$dir/b/f2")? && !std.sys.Fs.exists("$dir/b/f3")?
+        r.press(.Find)
+        r.input(.Commit { text: "NEED" })
+        r.key(.Enter, ui.Mods {})
+        let at = r.held.app.tabs[0].dir.current() ?? 0
+        assert r.held.app.tabs[0].dir.nodes[at].name == "needle"
+        r.key(.Escape, ui.Mods {})
+        r.send(.Do(.Mark))
+        r.send(.Do(.CollapseAll))
+        r.send(.Row { row: 5, side: 0, open: false, pick: .One })
+        r.send(.Do(.CompareMark))
+        assert r.held.app.tabs.len() == 2 && line(r, 0, 0) == "n" && line(r, 1, 0) == "f3"
+        for which in [Which.Changes, .Filters, .View, .More, .Row] {
+            r.send(.Tab { ix: 0 })
+            r.send(.Do(.Menu { which }))
+            r.key(.Escape, ui.Mods {})
+        }
+    }
+}
+
+test "names that differ in case or accents, and files that only a filter makes equal" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all("$dir/a")?
+        std.sys.Fs.make_dir_all("$dir/b")?
+        std.sys.write_text("$dir/a/Read.txt", "x # 1\n")?
+        std.sys.write_text("$dir/b/read.txt", "x # 2\n")?
+        std.sys.write_text("$dir/a/caf\u{e9}", "")?
+        std.sys.write_text("$dir/b/cafe\u{301}", "")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.send(.Do(.Flip { flag: .NameCase }))
+        r.send(.Do(.Flip { flag: .Accents }))
+        r.send(.Do(.Flip { flag: .FilterFiles }))
+        r.send(.Do(.TextFilter { ix: 6 }))
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        let d = r.held.app.tabs[0].dir
+        assert d.nodes.len() == 3 && d.nodes[1].state is .Same && d.nodes[2].state is .Filtered
+        assert d.name_on(2, 0) == "Read.txt" && d.name_on(2, 1) == "read.txt" && d.path_of(2, 1) == "$dir/b/read.txt"
+        assert r.held.app.banner() is .Some(b) && b.0.contains("the same")
+        // By date and size only: these have the same size, and dates are ignored.
+        r.held.app.prefs.folders.precision_ns = -1
+        r.send(.Do(.Flip { flag: .Shallow }))
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert r.held.app.tabs[0].dir.nodes[2].state is .Same
+    }
+}
+
+test "a commit message of several lines, broken at the margin" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for args in ["init -q", "config user.name Test", "config user.email test@example.com", "config commit.gpgsign false"] {
+            let words: Vec<str> = ["-C", dir.clone()]
+            for w in args.split(" ") { words.push(w.clone()) }
+            assert meld.dirdiff.run("git", words) == ""
+        }
+        std.sys.write_text("$dir/f", "x\n")?
+        let r = rig([dir.clone()])
+        r.held.app.prefs.git.break_lines = true
+        r.held.app.prefs.git.margin = 20
+        r.send(.Do(.Stage))
+        r.click(300.0, 820.0 - STATUS - FINDBAR - 40.0)
+        assert r.held.app.tabs[0].writing
+        r.input(.Commit { text: "Add the first file of" })
+        r.input(.Commit { text: " many" })
+        r.key(.Enter, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        r.input(.Commit { text: "Why" })
+        assert r.held.app.tabs[0].note() == "Add the first file\nof many\n\nWhy"
+        r.press(.Undo)
+        r.input(.Commit { text: "Because" })
+        r.press(.Commit)
+        assert r.held.app.tabs[0].vc.items.is_empty() && r.held.app.tabs[0].note() == ""
+        // Commands that take long are left to the main loop.
+        r.send(.Do(.Pull))
+        assert r.held.app.busy == "git pull" && r.held.app.job is .Some(_)
+        let root = r.held.app.tabs[0].vc.root.clone()
+        r.send(.Ran { dir: move root, command: "git pull", ok: false, out: "no remote\n" })
+        assert r.held.app.busy == "" && r.held.app.tabs[0].vc.message.contains("no remote")
+        for flag in [meld.prefs.Flag.GitNormal, .GitFlat, .GitConsole] { r.send(.Do(.Flip { flag })) }
+        assert r.held.app.tabs[0].vc.rows.len() == 1
+    }
+}
+
+test "archives open as folders, and leave nothing behind" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for side in ["a", "b"] {
+            std.sys.Fs.make_dir_all("$dir/$side")?
+            std.sys.write_text("$dir/$side/f", "$side\n")?
+            assert meld.dirdiff.run("tar", ["-czf", "$dir/$side.tar.gz", "-C", "$dir/$side", "."]) == ""
+        }
+        let r = rig(["$dir/a.tar.gz", "$dir/b.tar.gz"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert r.held.app.tabs[0].title() == "a.tar.gz : b.tar.gz" && r.held.app.tabs[0].dir.nodes[1].state is .Modified
+        r.press(.PushRight)
+        assert r.held.app.modal is .None && r.held.app.tabs[0].dir.message.contains("archive")
+        r.press(.Open)
+        r.key(.Enter, ui.Mods {})
+        assert line(r, 0, 0) == "a" && r.held.app.tabs[1].file.panes[0].read_only
+        let temp = r.held.app.temps[0].clone()
+        r.held.app.clean_up()
+        assert !std.sys.Fs.exists(temp)?
+    }
+}
+
+test "pictures, saved comparisons, and other encodings" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a.ppm", "P3 2 1 255 255 0 0 0 0 255\n")?
+        std.sys.write_text("$dir/b.ppm", "P3 1 1 255 0 255 0\n")?
+        let r = rig(["$dir/a.ppm", "$dir/b.ppm"])
+        assert r.held.app.tabs[0].kind is .Picture && r.held.app.tabs[0].pictures.all[0].w == 2 && !r.held.app.tabs[0].pictures.same
+        r.press(.ZoomIn)
+        assert r.held.app.tabs[0].pictures.zoom == 1.25
+        files(dir, "one\n", "two\n")?
+        std.sys.write_text("$dir/x.meldcmp", "[Comparison]\ntype=File\nuris=file://$dir/a.txt;file://$dir/b.txt;\n")?
+        r.send(.Do(.NewTab))
+        r.send(.Edit { field: .Path1, text: "$dir/x.meldcmp" })
+        r.send(.Compare)
+        assert r.held.app.tabs[1].kind is .File && line(r, 1, 0) == "two"
+        // "Привет" in Windows-1251.
+        std.sys.Fs.write("$dir/a.txt", [207, 240, 232, 226, 229, 242, 10])?
+        r.press(.Refresh)
+        assert line(r, 0, 0) != "Привет"
+        r.click(400.0, TEXT_Y + 5.0)
+        r.send(.Do(.ReadAs { ix: 5 }))
+        assert line(r, 0, 0) == "Привет"
+        r.input(.Commit { text: "!" })
+        r.press(.Save)
+        assert r.held.app.tabs[1].file.message == "Saved $dir/a.txt"
+        assert std.sys.Fs.read("$dir/a.txt")? == [33, 207, 240, 232, 226, 229, 242, 10]
+        r.input(.Commit { text: "日" })
+        r.press(.Save)
+        assert r.held.app.modal is .Confirm { act: .SaveUtf8 { pane: 0 }, title: _, body: _, yes: _, other: _ }
+    }
+}
+
+test "spaces for tabs, scrolling apart, and what is said about equal files" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let long = std.text.join(["line $i" for i in 0..200u64], "\n")
+        files(dir, long, long.replace("\n", "\r\n"))?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        assert r.held.app.banner() is .Some(b) && b.0 == "The files differ in their line endings only: LF, CRLF"
+        r.send(.Do(.Hush))
+        assert r.held.app.banner() is .None
+        r.click(400.0, TEXT_Y + 5.0)
+        r.key(.Home, ui.Mods {})
+        r.key(.Tab, ui.Mods {})
+        assert line(r, 0, 0) == "\tline 0"
+        r.press(.Undo)
+        r.send(.Do(.Flip { flag: .SpacesForTabs }))
+        r.key(.Tab, ui.Mods {})
+        assert line(r, 0, 0) == "        line 0"
+        r.press(.Undo)
+        r.send(.Do(.Link))
+        r.key(.End, ui.Mods { cmd: true })
+        let f = r.held.app.tabs[0].file
+        assert f.panes[0].scroll > 100.0 && f.panes[1].scroll == 0.0
+        let same = rig(["$dir/a.txt", "$dir/a.txt"])
+        assert same.held.app.banner() is .Some(b) && b.0 == "This file is being compared with itself"
+    }
+}
+
+test "copying a path, and opening a file in the chosen program" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\ntwo\n", "one\n2\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.send(.Do(.CopyPath))
+        let full = std.sys.Fs.resolve("$dir/a.txt")?
+        assert r.held.app.copied is .Some(p) && p == full
+        r.held.app.prefs.editor = "cp {file} $dir/line-{line}"
+        r.press(.OpenOutside)
+        let waited: u64 = 0
+        while !std.sys.Fs.exists("$dir/line-2")? && waited < 100 {
+            std.time.sleep(std.time.millis(20))
+            waited += 1
+        }
+        assert std.sys.Fs.read_text("$dir/line-2")? == "one\ntwo\n"
+        r.held.app.prefs.editor = "no-such-program-here"
+        r.press(.OpenOutside)
+        assert r.held.app.tabs[0].file.message.contains("no-such-program-here")
+    }
+}
+
+test "links left out, everything opened, and columns" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all("$dir/a/one/two/three")?
+        std.sys.Fs.make_dir_all("$dir/b/one/two/three")?
+        assert meld.dirdiff.run("ln", ["-s", "one", "$dir/a/link"]) == ""
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        let names: fn(meld.dirdiff.DirDiff) -> str = |d| std.text.join([n.name.clone() for n in d.nodes], " ")
+        assert names(r.held.app.tabs[0].dir).contains("link")
+        r.send(.Do(.Flip { flag: .IgnoreLinks }))
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert !names(r.held.app.tabs[0].dir).contains("link")
+        r.send(.Row { row: 0, side: 0, open: false, pick: .One })
+        r.send(.Do(.CollapseAll))
+        assert r.held.app.tabs[0].dir.rows().len() == 1
+        r.send(.Do(.ExpandAll))
+        assert r.held.app.tabs[0].dir.rows().len() == 3
+        for flag in [meld.prefs.Flag.ModeColumn, .SizeColumn, .DateColumn] { r.send(.Do(.Flip { flag })) }
+        assert r.held.app.prefs.folders.permissions && !r.held.app.prefs.folders.size && !r.held.app.prefs.folders.date
+    }
+}
+
+test "a save that fails or isn't sure never counts as saved" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\n", "two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.click(400.0, TEXT_Y + 5.0)
+        r.input(.Commit { text: "日" })
+        // Another program changed the file: saving while quitting has to stop and ask.
+        std.sys.write_text("$dir/a.txt", "theirs\n")?
+        r.press(.Quit)
+        r.send(.Other)
+        assert !r.held.quit && r.held.app.tabs[0].file.modified()
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+        assert std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n"
+        // Enter keeps the file as it is.
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.modal is .None && std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n"
+        // The same when closing the tab.
+        r.press(.CloseTab)
+        r.send(.Other)
+        assert r.held.app.tabs[0].kind is .File && r.held.app.tabs[0].file.modified()
+        r.key(.Escape, ui.Mods {})
+        // Saving as UTF-8 doesn't skip that question either.
+        r.held.app.tabs[0].file.panes[0].text.encoding = .Latin1
+        r.held.app.modal = .Confirm { act: .SaveUtf8 { pane: 0 }, title: "", body: "", yes: "", other: "" }
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n" && r.held.app.tabs[0].file.modified()
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+    }
+}

@@ -1,7 +1,6 @@
 /// Draws a file comparison and turns pointer and key events on it into messages.
 namespace meld.fileview
 
-pub const TAB: u64 = 8
 pub const HEADER: f32 = 28.0
 pub const LINK: f32 = 52.0
 const MAP: f32 = 14.0
@@ -18,35 +17,40 @@ pub enum Msg {
     Type { text: str }
     Caret { by: meld.filediff.Move, forward: bool, extend: bool }
     Erase { by: meld.filediff.Move, forward: bool }
+    /// A right click on a pane, with where the menu goes.
+    Menu { pane: u64, pos: meld.buffer.Pos, x: f32, y: f32 }
+    Save { pane: u64 }
+    Open { pane: u64 }
+    Lock { pane: u64 }
 }
 
 // ---- Columns ----
 
 /// How many cells the character at `i` takes when it starts at column `col`.
-priv fn cell(line: str, i: u64, next: u64, col: u64) -> u64 {
+priv fn cell(line: str, i: u64, next: u64, col: u64, tab: u64) -> u64 {
     let b = line.byte(i)
-    if b == '\t' { TAB - col % TAB } else if b < 128 { 1 } else { std.text.grapheme_width(line[i..next]) }
+    if b == '\t' { tab - col % tab } else if b < 128 { 1 } else { std.text.grapheme_width(line[i..next]) }
 }
 
 /// How many columns the first `to` bytes of `line` take up.
-pub fn cells(line: str, to: u64) -> u64 {
+pub fn cells(line: str, to: u64, tab: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < to {
         let next = meld.buffer.next_char(line, i)
-        n += cell(line, i, next, n)
+        n += cell(line, i, next, n, tab)
         i = next
     }
     n
 }
 
 /// The character boundary closest to column `x`.
-pub fn byte_at(line: str, x: f32) -> u64 {
+pub fn byte_at(line: str, x: f32, tab: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < line.len() {
         let next = meld.buffer.next_char(line, i)
-        let w = cell(line, i, next, n)
+        let w = cell(line, i, next, n, tab)
         if x < n.to_f32() + w.to_f32() / 2.0 { return i }
         n += w
         i = next
@@ -54,19 +58,55 @@ pub fn byte_at(line: str, x: f32) -> u64 {
     i
 }
 
+/// Where each row starts when `line` is broken after `cols` letters, between words if `by_word`.
+pub fn wrap(line: str, cols: u64, by_word: bool, tab: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let width = std.num.max<u64>(cols, 4)
+    // A letter takes at least a byte and a tab at most `tab` letters.
+    if line.len() * (if line.contains("\t") { tab } else { 2 }) <= width { return out }
+    let col: u64 = 0
+    let start_col: u64 = 0
+    // The last place after a space, and its column.
+    let space: Option<(u64, u64)> = .None
+    let i: u64 = 0
+    while i < line.len() {
+        let next = meld.buffer.next_char(line, i)
+        let w = cell(line, i, next, col, tab)
+        let blank = line.byte(i) == ' ' || line.byte(i) == '\t'
+        if col + w - start_col > width && i > out[out.len() - 1] && !(by_word && blank) {
+            let (at, at_col) = if by_word { space ?? (i, col) } else { (i, col) }
+            out.push(at)
+            start_col = at_col
+            space = .None
+        }
+        col += w
+        i = next
+        if blank { space = .Some((i, col)) }
+    }
+    if out[out.len() - 1] == line.len() && out.len() > 1 { let _ = (try out.pop()).ok() }
+    out
+}
+
+test "wrapping" {
+    assert wrap("one two three", 8, true, 8) == [0, 8] && wrap("one two three", 8, false, 8) == [0, 8]
+    assert wrap("one twenty", 6, true, 8) == [0, 4] && wrap("one twenty", 6, false, 8) == [0, 6]
+    assert wrap("abcdefghij", 4, true, 8) == [0, 4, 8] && wrap("", 4, true, 8) == [0] && wrap("\tab", 9, false, 8) == [0, 2]
+    assert wrap("日本日本", 4, false, 8) == [0, 6] && wrap("abcd    ", 4, true, 8) == [0]
+}
+
 @derive(Copy, Eq, Show)
 priv struct Run { col: u64, from: u64, to: u64 }
 
 /// The pieces of `line` to draw between two columns. Anything but plain ASCII gets a piece of
 /// its own, so glyphs of another width can't push the rest of the line off the grid.
-priv fn runs(line: str, first: u64, last: u64) -> Vec<Run> {
+priv fn runs(line: str, first: u64, last: u64, tab: u64) -> Vec<Run> {
     let out: Vec<Run> = []
     let col: u64 = 0
     let i: u64 = 0
     let open = false
     while i < line.len() && col < last {
         let next = meld.buffer.next_char(line, i)
-        let w = cell(line, i, next, col)
+        let w = cell(line, i, next, col, tab)
         let b = line.byte(i)
         if b == '\t' || col + w <= first {
             open = false
@@ -83,11 +123,11 @@ priv fn runs(line: str, first: u64, last: u64) -> Vec<Run> {
 }
 
 test "columns count tabs and wide characters, and round to the closest character" {
-    assert cells("\tab", 1) == 8 && cells("a\tb", 2) == 8 && cells("日本", 3) == 2
-    assert byte_at("\tab", 3.0) == 0 && byte_at("\tab", 5.0) == 1 && byte_at("ab", 9.0) == 2
-    assert runs("ab\tcd", 0, 99) == [Run { col: 0, from: 0, to: 2 }, Run { col: 8, from: 3, to: 5 }]
-    assert runs("abcdef", 2, 4) == [Run { col: 2, from: 2, to: 4 }]
-    assert runs("a日b", 0, 9).len() == 3
+    assert cells("\tab", 1, 8) == 8 && cells("a\tb", 2, 8) == 8 && cells("a\tb", 2, 4) == 4 && cells("日本", 3, 8) == 2
+    assert byte_at("\tab", 3.0, 8) == 0 && byte_at("\tab", 5.0, 8) == 1 && byte_at("ab", 9.0, 8) == 2
+    assert runs("ab\tcd", 0, 99, 8) == [Run { col: 0, from: 0, to: 2 }, Run { col: 8, from: 3, to: 5 }]
+    assert runs("abcdef", 2, 4, 8) == [Run { col: 2, from: 2, to: 4 }]
+    assert runs("a日b", 0, 9, 8).len() == 3
 }
 
 // ---- Colours ----
@@ -147,10 +187,11 @@ pub fn code_id(parent: ui.Id, i: u64) -> ui.Id { parent.child("panes").child("pa
 
 pub fn pane_width(f: meld.filediff.FileDiff, w: f32) -> f32 {
     let n = f.panes.len().to_f32()
-    std.num.max<f32>((w - MAP * 2.0 - LINK * (n - 1.0)) / n, 40.0)
+    std.num.max<f32>((w - (if f.look.map { MAP * 2.0 } else { 0.0 }) - LINK * (n - 1.0)) / n, 40.0)
 }
 
-priv fn gutter(f: meld.filediff.FileDiff, pane: u64) -> f32 {
+pub fn gutter(f: meld.filediff.FileDiff, pane: u64) -> f32 {
+    if !f.look.line_numbers { return f.cell_w }
     let digits = std.num.max<u64>("${f.panes[pane].text.lines.len()}".len(), 3)
     (digits.to_f32() + 1.5) * f.cell_w
 }
@@ -159,59 +200,91 @@ pub fn draw<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palet
     finding: bool, dragging: bool, send: |move Msg| -> M) {
     let w = pane_width(f, width)
     let n = f.panes.len()
-    let cell_w = v.measure_text("0000000000", ui.Font.sized(pt, ui.FACE_MONO)) / 10.0
     let ground = v.style(ui.Style { bg: .Some(p.ui.bg), clip_children: true })
     v.row("panes", ui.Box { h: .Fixed { pt: HEADER + f.page }, style: ground }) { mut v =>
         for i in 0..n {
-            if i == 0 { map(mut v, f, p, 0, dragging, send) }
+            if i == 0 && f.look.map { map(mut v, f, p, 0, dragging, send) }
             if i > 0 { link(mut v, f, p, i - 1, send) }
             v.col_at("pane", i, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
-                header(mut v, f, p, i, w)
-                let clip = v.style(ui.Style { clip_children: true })
-                v.col("clip", ui.Box { h: .Fill, style: clip }) { mut v =>
-                    v.col("code", ui.Box { h: .Fill }) { mut v => code(mut v, f, p, pt, cell_w, i, w, finding) }
-                    let line = f.panes[i].text.lines[f.panes[i].caret.line]
-                    v.describe(ui.SELECTABLE, line)
-                    v.describe_label("${f.panes[i].name()}, line ${f.panes[i].caret.line + 1}")
-                    v.on_input { move e =>
-                        let hit = at(f, i, cell_w, e.x, e.y)
-                        match e.kind {
-                            .Down { button: .Left, clicks } => .Send(send(.Press { pane: i, pos: hit, clicks, extend: e.mods.shift }))
-                            .Move => if dragging { .Send(send(.Drag { pane: i, pos: hit })) } else { .Pass }
-                            .Up { button: _ } => .Send(send(.Release))
-                            .Cancel => .Send(send(.Release))
-                            .Wheel { dx, dy, precise: _ } => .Send(send(.Wheel { pane: i, dx, dy }))
-                            .Text { text } => .Send(send(.Type { text: text.clone() }))
-                            .Key { key, repeat: _ } => match edit_key(key, e.mods) {
-                                .Some(m) => .Send(send(move m))
-                                .None => .Pass
-                            }
-                            _ => .Pass
-                        }
-                    }
-                }
+                header(mut v, f, p, i, w, send)
+                text(mut v, f, p, pt, i, w, finding, dragging, send)
             }
         }
-        map(mut v, f, p, n - 1, dragging, send)
+        if f.look.map { map(mut v, f, p, n - 1, dragging, send) }
+    }
+}
+
+/// A single pane without a header, for writing a commit message.
+pub fn draw_note<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, pt: f32, width: f32, dragging: bool, send: |move Msg| -> M) {
+    let ground = v.style(ui.Style { bg: .Some(p.ui.bg), clip_children: true })
+    v.row("panes", ui.Box { h: .Fixed { pt: f.page }, style: ground }) { mut v =>
+        v.col_at("pane", 0, ui.Box { h: .Fill }) { mut v => text(mut v, f, p, pt, 0, width, false, dragging, send) }
+    }
+}
+
+/// The text of a pane, with everything the pointer and the keys do to it.
+priv fn text<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, pt: f32, i: u64, w: f32,
+    finding: bool, dragging: bool, send: |move Msg| -> M) {
+    let cell_w = v.measure_text("0000000000", ui.Font.sized(pt, p.code)) / 10.0
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("clip", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.col("code", ui.Box { h: .Fill }) { mut v => code(mut v, f, p, pt, cell_w, i, w, finding) }
+        let line = f.panes[i].text.lines[f.panes[i].caret.line]
+        v.describe(ui.SELECTABLE, line)
+        v.describe_label("${f.panes[i].name()}, line ${f.panes[i].caret.line + 1}")
+        v.on_input { move e =>
+            let hit = at(f, i, cell_w, e.x, e.y)
+            match e.kind {
+                .Down { button: .Left, clicks } => .Send(send(.Press { pane: i, pos: hit, clicks, extend: e.mods.shift }))
+                .Down { button: .Right, clicks: _ } => .Send(send(.Menu { pane: i, pos: hit, x: e.rect.x + e.x, y: e.rect.y + e.y }))
+                .Move => if dragging { .Send(send(.Drag { pane: i, pos: hit })) } else { .Pass }
+                .Up { button: _ } => .Send(send(.Release))
+                .Cancel => .Send(send(.Release))
+                .Wheel { dx, dy, precise: _ } => .Send(send(.Wheel { pane: i, dx, dy }))
+                .Text { text } => .Send(send(.Type { text: text.clone() }))
+                .Key { key: .Tab, repeat: _ } if e.mods == ui.Mods {} => .Send(send(.Type { text: f.tab_text() }))
+                .Key { key, repeat: _ } => match edit_key(key, e.mods) {
+                    .Some(m) => .Send(send(move m))
+                    .None => .Pass
+                }
+                _ => .Pass
+            }
+        }
     }
 }
 
 priv fn at(f: meld.filediff.FileDiff, pane: u64, cell_w: f32, x: f32, y: f32) -> meld.buffer.Pos {
     let lines = f.panes[pane].text.lines.view_of()
     let row = std.num.max<f32>((y + f.panes[pane].scroll) / f.line_h, 0.0).to_u64()
-    if row >= lines.len() { return meld.buffer.Pos { line: lines.len() - 1, col: lines[lines.len() - 1].len() } }
-    meld.buffer.Pos { line: row, col: byte_at(lines[row], (x - gutter(f, pane) + f.hscroll) / cell_w) }
+    if row >= f.rows(pane) { return meld.buffer.Pos { line: lines.len() - 1, col: lines[lines.len() - 1].len() } }
+    f.pos_at(pane, row, std.num.max<f32>((x - gutter(f, pane) + f.hscroll) / cell_w, 0.0))
 }
 
-priv fn header<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, i: u64, w: f32) {
+priv fn header<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, i: u64, w: f32, send: |move Msg| -> M) {
     let on = i == f.focus
-    let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 6.0) })
-    v.row("header", ui.Box { h: .Fixed { pt: HEADER }, gap: 6.0, style: st }) { mut v =>
+    let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
+    let pane = f.panes[i]
+    v.row("header", ui.Box { h: .Fixed { pt: HEADER }, gap: 2.0, align: .Center, style: st }) { mut v =>
         let ink = v.style(ui.Style { font: ui.Font.sized(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(if on { p.ui.text } else { p.dim }) })
-        // About 6.6 points a character at this size; the end of a path says the most.
-        let name = tail(f.panes[i].name(), (w / 6.8).to_u64() - 4)
-        v.text("name", if f.panes[i].modified() { "● $name" } else { name }, ink)
+        // About 6.8 points a character at this size, next to the buttons; the end of a path says the most.
+        let name = tail(pane.name(), std.num.max<f32>((w - 170.0) / 6.8, 8.0).to_u64())
+        v.text("name", if pane.modified() { "● $name" } else { name }, ink)
+        v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+        small(mut v, p, "open", "Open…", send(.Open { pane: i }))
+        if pane.modified() { small(mut v, p, "save", "Save", send(.Save { pane: i })) }
+        if pane.problem.is_empty() {
+            small(mut v, p, "lock", if pane.read_only { "✓ Read-only" } else { "Read-only" }, send(.Lock { pane: i }))
+            v.describe_switch(pane.read_only)
+        }
     }
+}
+
+priv fn small<M>(mut v: ui.View<M>, p: meld.theme.Palette, key: str, label: str, move msg: M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(p.dim), hover_color: .Some(p.ui.text), pad: ui.Insets.xy(6.0, 3.0)
+        radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(p.ui.text.with_alpha(0.10))
+    })
+    v.button_styled(key, label, st, move msg)
 }
 
 /// The last `max` characters of `s`, marked as cut.
@@ -229,94 +302,170 @@ priv fn bar<M>(mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c })
 }
 
+/// One line as it is drawn: its number, its height, and where each of its rows starts.
+struct Shown { line: u64, y: f32, starts: Vec<u64> }
+
+/// Fills the part of a line between two places, on every row it covers.
+priv fn mark<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, text: str, s: Shown, from: u64, to: u64, x0: f32, cell_w: f32, c: ui.Color) {
+    for k in 0..s.starts.len() {
+        let end = if k + 1 < s.starts.len() { s.starts[k + 1] } else { text.len() }
+        let lo = std.num.max<u64>(from, s.starts[k])
+        let hi = std.num.min<u64>(to, end)
+        if lo >= hi { continue }
+        let base = cells(text, s.starts[k], f.look.tab_width)
+        let a = (cells(text, lo, f.look.tab_width) - base).to_f32() * cell_w
+        let b = (cells(text, hi, f.look.tab_width) - base).to_f32() * cell_w
+        bar(mut v, x0 + a, s.y + k.to_f32() * f.line_h, b - a, f.line_h, c)
+    }
+}
+
+/// The first of `marks` on or after a line. They are in line order.
+priv fn first_mark(marks: [meld.chunks.Span], line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = marks.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if marks[mid].line < line { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
 priv fn code<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, pt: f32, cell_w: f32, i: u64, w: f32, finding: bool) {
     let pane = f.panes[i]
     let lines = pane.text.lines.view_of()
     let lh = f.line_h
     let left = gutter(f, i)
-    let first = (pane.scroll / lh).to_u64()
-    let last = std.num.min<u64>(((pane.scroll + f.page) / lh).to_u64() + 1, lines.len())
-    let y_of = pane.scroll
+    let y0 = pane.scroll
+    let first = f.line_of(i, (y0 / lh).to_u64())
+    let last = std.num.min<u64>(f.line_of(i, ((y0 + f.page) / lh).to_u64()) + 1, lines.len())
     let x0 = left - f.hscroll
+    let shown = [Shown { line: l, y: f.y_of(i, l) - y0, starts: f.breaks(lines[l]) } for l in first..last]
     // Everything that scrolls sideways goes first, so the gutter can cover it.
     let current = f.current()
     for k in 0..f.changes.len() {
         let .Some(r) = f.changes[k].range(i) else { continue }
         if r.1 < first || r.0 > last { continue }
         let (bg, edge) = fill(p, f.changes[k], one_sided(f.changes[k], i))
-        let y = r.0.to_f32() * lh - y_of
-        let h = (r.1 - r.0).to_f32() * lh
+        let y = f.y_of(i, r.0) - y0
+        let h = f.y_of(i, r.1) - y0 - y
         if h > 0.0 { bar(mut v, 0.0, y, w, h, bg) }
         let thick: f32 = if current == .Some(k) { 2.0 } else { 1.0 }
         bar(mut v, 0.0, y - thick / 2.0, w, thick, edge)
         if h > 0.0 { bar(mut v, 0.0, y + h - thick / 2.0, w, thick, edge) }
     }
-    if i == f.focus && pane.caret.line >= first && pane.caret.line < last {
-        bar(mut v, 0.0, pane.caret.line.to_f32() * lh - y_of, w, lh, p.caret_line)
-    }
-    let lists: Vec<u64> = if i == 0 { [0] } else if i == 1 { [1, 2] } else { [3] }
-    for l in lists {
-        let marks = f.marks[l].view_of()
-        // The marks are in line order: skip to the first one on screen.
-        let lo: u64 = 0
-        let hi = marks.len()
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if marks[mid].line < first { lo = mid + 1 } else { hi = mid }
-        }
-        while lo < marks.len() && marks[lo].line < last {
-            let m = marks[lo]
-            let a = cells(lines[m.line], m.from).to_f32() * cell_w
-            let b = cells(lines[m.line], m.to).to_f32() * cell_w
-            bar(mut v, x0 + a, m.line.to_f32() * lh - y_of, b - a, lh, p.inline)
-            lo += 1
-        }
-    }
+    if f.margin > 0 { bar(mut v, x0 + f.margin.to_f32() * cell_w, 0.0, 1.0, f.page, p.dim.with_alpha(0.35)) }
+    let marks: Vec<u64> = if i == 0 { [0] } else if i == 1 { [1, 2] } else { [3] }
     let (from, to) = f.selection(i)
-    for l in first..last {
-        let y = l.to_f32() * lh - y_of
-        if finding && i == f.focus && !f.query.is_empty() {
+    for s in shown {
+        let l = s.line
+        if f.look.current_line && i == f.focus && l == pane.caret.line { bar(mut v, 0.0, s.y, w, lh * s.starts.len().to_f32(), p.caret_line) }
+        for list in marks {
+            if list >= f.marks.len() { continue }
+            let all = f.marks[list].view_of()
+            let k = first_mark(all, l)
+            while k < all.len() && all[k].line == l {
+                mark(mut v, f, lines[l], s, all[k].from, all[k].to, x0, cell_w, p.inline)
+                k += 1
+            }
+        }
+        if finding && i == f.focus {
             let seek: u64 = 0
-            while f.match_in(lines[l], seek) is .Some(col) {
-                let a = cells(lines[l], col).to_f32() * cell_w
-                let b = cells(lines[l], col + f.query.len()).to_f32() * cell_w
-                bar(mut v, x0 + a, y, b - a, lh, p.found)
-                seek = col + f.query.len()
+            while f.match_in(lines[l], seek) is .Some(m) {
+                mark(mut v, f, lines[l], s, m.0, m.1, x0, cell_w, p.found)
+                seek = m.1
             }
         }
         if from != to && l >= from.line && l <= to.line {
-            let a = if l == from.line { cells(lines[l], from.col) } else { 0 }
+            let a = if l == from.line { from.col } else { 0 }
+            mark(mut v, f, lines[l], s, a, if l == to.line { to.col } else { lines[l].len() }, x0, cell_w, p.selection)
             // A selected line end shows as half a cell.
-            let b = if l == to.line { cells(lines[l], to.col).to_f32() } else { cells(lines[l], lines[l].len()).to_f32() + 0.5 }
-            bar(mut v, x0 + a.to_f32() * cell_w, y, (b - a.to_f32()) * cell_w, lh, p.selection)
+            if l < to.line {
+                let part = s.starts.len() - 1
+                let end = cells(lines[l], lines[l].len(), f.look.tab_width) - cells(lines[l], s.starts[part], f.look.tab_width)
+                bar(mut v, x0 + end.to_f32() * cell_w, s.y + part.to_f32() * lh, cell_w * 0.5, lh, p.selection)
+            }
         }
+        for sync in f.sync { if sync[i] == l { bar(mut v, 0.0, s.y - 1.0, w, 2.0, p.new_ink) } }
+        if f.loose[i] == .Some(l) { bar(mut v, 0.0, s.y - 1.0, w, 2.0, p.error_ink) }
     }
     if i == f.focus && pane.caret.line >= first && pane.caret.line < last {
-        let x = cells(lines[pane.caret.line], pane.caret.col).to_f32() * cell_w
-        bar(mut v, x0 + x - 1.0, pane.caret.line.to_f32() * lh - y_of, 2.0, lh, p.ui.text)
+        bar(mut v, x0 + f.x_of(i, pane.caret) * cell_w - 1.0, f.row_of(i, pane.caret).to_f32() * lh - y0, 2.0, lh, p.ui.text)
     }
-    let font = ui.Font.sized(pt, ui.FACE_MONO)
+    let font = ui.Font.sized(pt, p.code)
     let col0 = (f.hscroll / cell_w).to_u64()
-    let col1 = col0 + (w / cell_w).to_u64() + 1
-    for l in first..last {
-        let y = l.to_f32() * lh - y_of
-        for r in runs(lines[l], col0, col1) {
-            let at = ui.Rect.new(x0 + r.col.to_f32() * cell_w, y, (r.to - r.from + 1).to_f32() * cell_w * 2.0, lh)
-            let _ = v.paint_text(lines[l][r.from..r.to], ui.PaintText { at, color: p.ui.text, font })
+    let wide = (w / cell_w).to_u64() + 1
+    let colors = pane.colors.spans(pane.text.lines, first, last)
+    for n in 0..shown.len() {
+        let s = shown[n]
+        let text = lines[s.line]
+        let dim = first_mark(pane.dim, s.line)
+        for k in 0..s.starts.len() {
+            let y = s.y + k.to_f32() * lh
+            if y > f.page || y + lh < 0.0 { continue }
+            let base = cells(text, s.starts[k], f.look.tab_width)
+            let end = if k + 1 < s.starts.len() { cells(text, s.starts[k + 1], f.look.tab_width) } else { std.u64.MAX }
+            for run in runs(text, base + col0, std.num.min<u64>(end, base + col0 + wide), f.look.tab_width) {
+                // A run is one letter, or plain letters of one cell each: cut it where the colour changes.
+                let a = run.from
+                while a < run.to {
+                    let (color, until) = color_at(p, colors[n], pane.dim, dim, s.line, a, run.to)
+                    let x = x0 + (run.col - base + a - run.from).to_f32() * cell_w
+                    let _ = v.paint_text(text[a..until], ui.PaintText { at: ui.Rect.new(x, y, (until - a + 1).to_f32() * cell_w * 2.0, lh), color, font })
+                    a = until
+                }
+            }
+            if f.look.show_spaces { spaces(mut v, f, p, text, s.starts[k], if k + 1 < s.starts.len() { s.starts[k + 1] } else { text.len() }, x0, y, cell_w, w) }
         }
     }
     v.stack("gutter", ui.Box { w: .Fixed { pt: left - cell_w * 0.5 }, h: .Fill }) { mut v =>
         v.decorative()
+        if !f.look.line_numbers { return }
         bar(mut v, 0.0, 0.0, left - cell_w * 0.5, f.page, p.gutter)
-        for l in first..last {
-            let here = i == f.focus && l == pane.caret.line
-            let at = ui.Rect.new(0.0, l.to_f32() * lh - y_of, left - cell_w, lh)
-            let _ = v.paint_text("${l + 1}", ui.PaintText { at, color: if here { p.ui.text } else { p.dim }, font: ui.Font.aligned(pt, ui.FACE_MONO, .Right) })
+        for s in shown {
+            let here = i == f.focus && s.line == pane.caret.line
+            let at = ui.Rect.new(0.0, s.y, left - cell_w, lh)
+            let _ = v.paint_text("${s.line + 1}", ui.PaintText { at, color: if here { p.ui.text } else { p.dim }, font: ui.Font.aligned(pt, p.code, .Right) })
         }
     }
     if !pane.problem.is_empty() && !pane.path.is_empty() {
         let note = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.dim), pad: ui.Insets.all(16.0) })
         v.text("problem", pane.problem, note)
+    }
+}
+
+/// The colour of the text at `at`, and where it ends.
+priv fn color_at(p: meld.theme.Palette, spans: [syntax.Span], dims: [meld.chunks.Span], first_dim: u64, line: u64, at: u64, to: u64) -> (ui.Color, u64) {
+    let until = to
+    let k = first_dim
+    while k < dims.len() && dims[k].line == line {
+        if dims[k].from <= at && dims[k].to > at { return (p.dim.with_alpha(0.6), std.num.min<u64>(until, dims[k].to)) }
+        if dims[k].from > at { until = std.num.min<u64>(until, dims[k].from) }
+        k += 1
+    }
+    for s in spans {
+        if s.end <= at { continue }
+        if s.start > at { return (p.ui.text, std.num.min<u64>(until, s.start)) }
+        return (p.tone(s.tone), std.num.min<u64>(until, s.end))
+    }
+    (p.ui.text, until)
+}
+
+/// Draws spaces as dots and tabs as lines.
+priv fn spaces<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, text: str, from: u64, to: u64, x0: f32, y: f32, cell_w: f32, w: f32) {
+    let base = cells(text, from, f.look.tab_width)
+    let col = base
+    let i = from
+    while i < to {
+        let next = meld.buffer.next_char(text, i)
+        let n = cell(text, i, next, col, f.look.tab_width)
+        let x = x0 + (col - base).to_f32() * cell_w
+        if x > w { return }
+        if x + cell_w * n.to_f32() > 0.0 {
+            if text.byte(i) == ' ' { bar(mut v, x + cell_w / 2.0 - 1.0, y + f.line_h / 2.0, 2.0, 2.0, p.dim) }
+            if text.byte(i) == '\t' { bar(mut v, x + 2.0, y + f.line_h / 2.0, cell_w * n.to_f32() - 4.0, 1.0, p.dim) }
+        }
+        col += n
+        i = next
     }
 }
 
@@ -334,8 +483,8 @@ priv fn ties(f: meld.filediff.FileDiff, i: u64) -> Vec<Tie> {
         let .Some(c) = f.changes[k].between(i, i + 1) else { continue }
         let t = Tie {
             change: k
-            l0: c.a0.to_f32() * f.line_h - a, l1: c.a1.to_f32() * f.line_h - a
-            r0: c.b0.to_f32() * f.line_h - b, r1: c.b1.to_f32() * f.line_h - b
+            l0: f.y_of(i, c.a0) - a, l1: f.y_of(i, c.a1) - a
+            r0: f.y_of(i + 1, c.b0) - b, r1: f.y_of(i + 1, c.b1) - b
         }
         if (t.l1 < 0.0 && t.r1 < 0.0) || (t.l0 > f.page && t.r0 > f.page) { continue }
         out.push(t)
@@ -432,12 +581,12 @@ priv fn map<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palet
         let head = v.style(ui.Style { bg: .Some(p.gutter) })
         v.rect("head", ui.Box { h: .Fixed { pt: HEADER }, style: head })
         v.col("strip", ui.Box { h: .Fill, style: head }) { mut v =>
-            let total = std.num.max<f32>(f.panes[pane].text.lines.len().to_f32() * f.line_h, f.page)
+            let total = std.num.max<f32>(f.rows(pane).to_f32() * f.line_h, f.page)
             for c in f.changes {
                 let .Some(r) = c.range(pane) else { continue }
                 let (_, ink) = fill(p, c, one_sided(c, pane))
-                let y = r.0.to_f32() * f.line_h / total * f.page
-                bar(mut v, 2.0, y, MAP - 4.0, std.num.max<f32>((r.1 - r.0).to_f32() * f.line_h / total * f.page, 2.0), ink)
+                let y = f.y_of(pane, r.0) / total * f.page
+                bar(mut v, 2.0, y, MAP - 4.0, std.num.max<f32>(f.y_of(pane, r.1) / total * f.page - y, 2.0), ink)
             }
             let top = f.panes[pane].scroll / total * f.page
             let _ = v.paint_rect(ui.PaintRect {
