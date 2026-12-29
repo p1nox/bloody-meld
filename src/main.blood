@@ -87,6 +87,26 @@ priv fn show_help() needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let _ = try std.sys.Stdio.write_out("${logo}Bloody Meld ${meld.cli.VERSION}\n\n${meld.cli.USAGE.trim()}\n")
 }
 
+/// Prints the conflicts of a merge, or what there is to look at in its result.
+priv fn for_agents(args: meld.cli.Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let (text, code): (str, u8) = if args.conflicts is .Some(branch) {
+            let r = meld.conflicts.report(".", branch)?
+            (if args.json { "${std.json.encode(r)}\n" } else { r.text() }, 0)
+        } else {
+            let c = meld.conflicts.check(".")?
+            (if args.json { "${std.json.encode(c)}\n" } else { c.text() }, if c.ok { 0 } else { 1 })
+        }
+        let _ = try std.sys.Stdio.write_out(text)
+        code
+    } catch {
+        meld.vc.Failed { why } => {
+            std.sys.Stdio.eprintln("bloody-meld: $why")
+            2
+        }
+    }
+}
+
 /// What the window library leaves out on a Mac: the icon in the Dock for a program that isn't in an
 /// app, and "About" in the menu bar.
 @target(os: "macos")
@@ -140,6 +160,11 @@ pub fn main() -> u8 {
             }
             return 0
         }
+        if args.agents {
+            let _ = try std.sys.Stdio.write_out("${(if args.skill { meld.agents.SKILL } else { meld.agents.GUIDE }).trim()}\n")
+            return 0
+        }
+        if args.check || args.conflicts is .Some(_) { return for_agents(args) }
         // Before any window opens, see if there is one already.
         if args.newtab && !args.tabs.is_empty() && meld.app.hand_over(args) { return 0 }
         let (prefs, problem) = meld.prefs.load()

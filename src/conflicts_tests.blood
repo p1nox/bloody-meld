@@ -1,0 +1,27 @@
+namespace meld.conflicts
+
+/// What is said about `result`, for a file where both sides changed `b`, we removed `e` and they
+/// added `h`.
+priv fn said(result: str) -> Vec<str> {
+    let whole = "a\n<<<<<<< x\nours\n||||||| y\nb\n=======\ntheirs\n>>>>>>> z\nc\nd\nf\ng\nh\ni"
+    let found = look("f", whole.split("\n"), "a\nours\nc\nd\nf\ng\ni".split("\n"), "a\ntheirs\nc\nd\ne\nf\ng\nh\ni".split("\n"), result.split("\n"))
+    [std.text.join([f.what.clone(), f.missing.replace("\n", ","), f.text.replace("\n", ",")], "/") for f in found]
+}
+
+test "check: what is lost, new, or changed for no reason" {
+    // Both lines, in either order.
+    assert said("a\nours\ntheirs\nc\nd\nf\ng\nh\ni").is_empty() && said("a\ntheirs\nours\nc\nd\nf\ng\nh\ni").is_empty()
+    assert said("a\nours\nc\nd\nf\ng\nh\ni") == ["lost/theirs/"]
+    assert said("a\ntheirs\nc\nd\nf\ng\nh\ni") == ["lost/ours/"]
+    // As if nobody had changed anything: both are gone.
+    assert said("a\nb\nc\nd\nf\ng\nh\ni") == ["lost/ours/b", "lost/theirs/b"]
+    assert said("a\nboth\nc\nd\nf\ng\nh\ni") == ["new/ours,theirs/both"]
+    // What Git had merged by itself: their new line is gone, our deleted line is back.
+    assert said("a\nours\ntheirs\nc\nd\nf\ng\ni") == ["lost/h/"]
+    assert said("a\nours\ntheirs\nc\nd\ne\nf\ng\nh\ni") == ["lost//e"]
+    assert said("a\nours\ntheirs\nc\nd\nf\nG\nh\ni") == ["outside/g/G"]
+    assert said("a\nours\ntheirs\nd\nc\nd\nf\ng\nh\ni") == ["outside//d"]
+    // The line next to the conflict went with it.
+    assert said("ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["outside/a/"]
+    assert said("a\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\nc") == ["markers//"]
+}

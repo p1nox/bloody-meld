@@ -12,6 +12,11 @@ Usage: bloody-meld [options] [paths]
   <name.meldcmp>         A comparison saved by Meld
   --newtab               An empty window
   playground [<dir>]     A sample merge to try
+  conflicts [<branch>]   What is in conflict in Git and why, or what would be
+                         if a branch were merged. --json has all the details
+  check [--json]         Compare a resolved merge with both sides
+  agents                 How an agent uses these. --skill prints a file that
+                         makes it remember
   help                   This help
 
 Pictures and archives (zip, tar) work too. Use @blank for an empty side, and
@@ -48,6 +53,12 @@ pub struct Args {
     pub version: bool = false
     /// Where to make the sample repository. Empty means a new temporary folder.
     pub playground: Option<str> = .None
+    /// The branch to try a merge with. Empty means the merge that is waiting.
+    pub conflicts: Option<str> = .None
+    pub check: bool = false
+    pub agents: bool = false
+    pub skill: bool = false
+    pub json: bool = false
 }
 
 @derive(Show)
@@ -70,6 +81,20 @@ pub fn parse(argv: [str]) -> Args fails { Usage } {
         } else {
             out.playground = .Some(argv[1].clone())
         }
+        return out
+    }
+    if argv.len > 0 && argv[0] is "conflicts" | "check" | "agents" {
+        let command = argv[0].clone()
+        for a in argv[1..argv.len] {
+            if a == "-h" || a == "--help" { out.help = true }
+            else if a == "--json" && command != "agents" { out.json = true }
+            else if a == "--skill" && command == "agents" { out.skill = true }
+            else if command == "conflicts" && out.conflicts is .None && !a.is_empty() && !a.starts_with("-") { out.conflicts = .Some(a.clone()) }
+            else { fail Usage { why: "$command doesn't take “$a”. For a file or folder with that name, write ./$command" } }
+        }
+        if command == "conflicts" && out.conflicts is .None { out.conflicts = .Some("") }
+        out.check = command == "check"
+        out.agents = command == "agents"
         return out
     }
     let paths: Vec<str> = []
@@ -165,6 +190,13 @@ test "commands, and paths with the same names" {
     assert parse(["playground"])?.playground == .Some("") && parse(["playground", "x"])?.playground == .Some("x")
     assert parse(["./playground"])?.playground is .None && parse(["--", "playground"])?.tabs == [["playground"]]
     assert why(["playground", "a", "b"]) == "playground takes one folder at most" && why(["playground", "--x"]).starts_with("playground wants")
+}
+
+test "commands for agents" {
+    assert parse(["conflicts"])?.conflicts == .Some("") && parse(["conflicts", "--json", "feature"])?.conflicts == .Some("feature") && parse(["conflicts", "--json"])?.json
+    assert parse(["check"])?.check && parse(["agents", "--skill"])?.skill && parse(["check", "-h"])?.help
+    assert parse(["./check", "b"])?.tabs == [["./check", "b"]]
+    assert why(["check", "x"]).ends_with("write ./check") && why(["conflicts", "a", "b"]).contains("“b”") && why(["conflicts", "--upload-pack=x"]).starts_with("conflicts doesn't")
 }
 
 test "the help fits beside the logo" {

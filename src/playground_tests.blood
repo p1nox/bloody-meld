@@ -70,3 +70,115 @@ test "a picture in conflict shows both sides" {
         a.clean_up()
     }
 }
+
+priv fn one(r: meld.conflicts.Report, id: str) -> meld.conflicts.Conflict {
+    for c in r.conflicts { if c.id == id { return c.clone() } }
+    meld.conflicts.Conflict { id: "", file: "", kind: "missing" }
+}
+
+priv fn body(last: str) -> str { "def price(a):\n    b = a\n    c = b\n    d = c\n    return $last\n" }
+
+test "conflicts: what an agent gets for the playground, while it resolves it and afterwards" {
+    provide { std.sys.Host } {
+        let dir = make("")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let r = meld.conflicts.report("$dir/messages", "")?
+        assert r.operation == "merge" && r.ours.name == "main" && r.theirs.name == "feature" && r.conflicts.len() == 28 && r.resolved == 0
+        let price = one(r, "prices.py#1")
+        assert price.base == .Some("    return sum(prices)") && price.ours.text == .Some("    return round(sum(prices), 2)") && price.lines == .Some([6, 10])
+        assert price.ours.commits.len() == 1 && price.ours.commits[0].message.contains("0.30000000000000004") && price.theirs.commits[0].message.contains("21%")
+        let old = one(r, "old_labels.py#1")
+        assert old.kind == "deleted by us" && old.ours.text is .None && old.ours.commits[0].message.contains("nothing uses these") && old.lines is .None
+        assert one(r, "logo.png#1").theirs.text is .None && one(r, "windows.txt#1").base == .Some("Open from 9 to 17")
+        // Text from commits can't reach the terminal's controls.
+        r.conflicts[0].ours.commits[0].message = "a\u{1b}[2Jb\u{9b}c"
+        assert r.text().contains("a?[2Jb?c") && r.text().contains("28 conflicts in 16 files")
+
+        // The numbers stay the same while others are resolved.
+        let home = std.sys.Fs.read_text("$dir/messages/home.txt")?
+        let from = home.find("<<<<<<< HEAD\nadd")?
+        let to = home.find(">>>>>>> feature\nadd.colour")?
+        std.sys.write_text("$dir/messages/home.txt", "${home[0..from]}add = Added to your basket.\n${home[to + 16..home.len()]}")?
+        let left = [c.id.clone() for c in meld.conflicts.report(dir, "")?.conflicts if c.file == "messages/home.txt"]
+        assert left == ["messages/home.txt#1", "messages/home.txt#3"]
+
+        for f in answers()? { if f.gone { std.sys.Fs.remove("$dir/${f.path}")? } else { std.sys.Fs.write("$dir/${f.path}", f.bytes)? } }
+        must(dir, "Ana", ["add", "-A"])?
+        let done = meld.conflicts.report(dir, "")?
+        assert done.conflicts.is_empty() && done.resolved == 28
+        let before = meld.conflicts.check(dir)?
+        must(dir, "Ana", ["commit", "-q", "-m", "Merge feature"])?
+        let after = meld.conflicts.check(dir)?
+        assert before == after && !after.ok
+        // Joined lines are new, and both files that could only go one way are named. Where both
+        // changes fit side by side there is nothing to say.
+        let said = [std.text.join([f.file.clone(), f.what.clone()], " ") for f in after.findings]
+        for want in ["prices.py new", "old_labels.py lost", "logo.png lost", "invoice.py outside", "messages/home.txt new"] { assert said.contains(want) }
+        for f in after.findings { assert !(f.file is "stock.py" | "CONTRIBUTING.md" | "VERSION") && !(f.what is "markers" | "unmerged") }
+    }
+}
+
+/// A repository where `main` and `side` both changed line two of `f`, and `side` also added a line.
+fn small() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Failed, std.sys.IoError } {
+    let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-small-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(dir)?
+    must(dir, "Ana", ["init", "-q", "--template="])?
+    must(dir, "Ana", ["symbolic-ref", "HEAD", "refs/heads/main"])?
+    save(dir, "Ana", [commit("Start", [text("f", "1\n2\n3\n4\n5\n6\n7\n")])])?
+    must(dir, "Ana", ["branch", "side"])?
+    save(dir, "Ana", [commit("Main says two", [text("f", "1\ntwo\n3\n4\n5\n6\n7\n")])])?
+    must(dir, "Ana", ["checkout", "-q", "side"])?
+    save(dir, "Ana", [commit("Side adds eight", [text("f", "1\n2\n3\n4\n5\n6\n7\n8\n")]), commit("Side says zwei", [text("f", "1\nzwei\n3\n4\n5\n6\n7\n8\n")])])?
+    dir
+}
+
+priv fn why(dir: str, branch: str) -> str needs { std.sys.Fs, std.sys.Process } { try { "${meld.conflicts.report(dir, branch)?.conflicts.len()}" } catch { meld.vc.Failed { why } => why } }
+
+test "conflicts: a merge that isn't made yet, and a rebase, a cherry-pick and a revert" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert why(dir, "").starts_with("No merge is waiting") && why(dir, "nope").contains("nope")
+        let could = meld.conflicts.report(dir, "main")?
+        assert could.conflicts.len() == 1 && could.conflicts[0].lines is .None && could.ours.name == "side"
+        assert could.merged.len() == 1 && could.merged[0].side == "ours" && could.merged[0].after == "8"
+        assert git(dir, "Ana", ["status", "--porcelain"])?.out.is_empty()
+
+        assert git(dir, "Ana", ["rebase", "main"])?.code != 0
+        let r = meld.conflicts.report(dir, "")?
+        assert r.operation == "rebase" && r.conflicts.len() == 1 && r.conflicts[0].ours.text == .Some("two") && r.conflicts[0].theirs.text == .Some("zwei")
+        assert r.conflicts[0].ours.commits[0].message == "Main says two" && r.conflicts[0].theirs.commits.len() == 1 && r.conflicts[0].theirs.commits[0].message == "Side says zwei"
+        must(dir, "Ana", ["rebase", "--abort"])?
+
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        assert git(dir, "Ana", ["cherry-pick", "side"])?.code != 0
+        let p = meld.conflicts.report(dir, "")?
+        assert p.operation == "cherry-pick" && p.conflicts[0].theirs.commits.len() == 1 && p.theirs.name == "side"
+        std.sys.write_text("$dir/f", "1\ntwo, zwei\n3\n4\n5\n6\n7\n")?
+        assert [f.what.clone() for f in meld.conflicts.check(dir)?.findings] == ["new", "unmerged"]
+        must(dir, "Ana", ["cherry-pick", "--abort"])?
+
+        save(dir, "Ana", [commit("Main says 2.0", [text("f", "1\n2.0\n3\n4\n5\n6\n7\n")])])?
+        assert git(dir, "Ana", ["revert", "--no-edit", "HEAD^"])?.code != 0
+        let v = meld.conflicts.report(dir, "")?
+        assert v.operation == "revert" && v.conflicts[0].theirs.text == .Some("2") && v.conflicts[0].ours.commits[0].message == "Main says 2.0" && v.conflicts[0].theirs.commits[0].message == "Main says two"
+    }
+}
+
+test "conflicts: a file that one side renamed, and who uses its functions" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Prices", [text("old.py", body("d"))])])?
+        must(dir, "Ana", ["checkout", "-q", "-B", "side"])?
+        save(dir, "Ana", [commit("With tax", [text("old.py", body("d * 2")), text("cart.py", "total = price(3)\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        must(dir, "Ana", ["mv", "old.py", "new.py"])?
+        save(dir, "Ana", [commit("Rounded, in new.py", [text("new.py", body("round(d)"))])])?
+        let r = meld.conflicts.report(dir, "side")?
+        assert r.conflicts.len() == 1 && r.conflicts[0].id == "new.py#1"
+        assert r.conflicts[0].theirs.commits.len() == 1 && r.conflicts[0].theirs.commits[0].message == "With tax" && r.conflicts[0].ours.commits[0].message.starts_with("Rounded")
+        assert r.conflicts[0].related == [meld.conflicts.Related { side: "theirs", file: "cart.py", line: 1, text: "total = price(3)" }]
+    }
+}

@@ -127,7 +127,7 @@ priv fn must(program: str, dir: str, args: [str]) -> Vec<u8> needs { std.sys.Pro
     r.out.clone()
 }
 
-priv fn git(dir: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { Failed } { must("git", dir, args)? }
+pub fn git(dir: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { Failed } { must("git", dir, args)? }
 
 priv fn bytes_of(s: str) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.with_capacity(s.len())
