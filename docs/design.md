@@ -15,8 +15,8 @@ around the drop so it stays distinct from the red arms.
 
 | Use | Source | How to adapt it |
 |---|---|---|
-| Desktop app and launchers | [Cinder PNG](../assets/logos/cinder.png) | Derive platform sizes from the transparent 1254 × 1254 original. Keep the whole silhouette and its padding. `make app` makes the Mac sizes; [the Linux one](../packaging/bloody-meld.png) is 256 × 256. |
-| Terminal help | [8-bit SVG](../assets/logos/cinder-8bit.svg) and [32 × 32 PNG](../assets/logos/cinder-8bit.png) | Edit on the SVG's 32 × 32 grid. Keep the PNG in sync, and [the copy in the program](../src/cinder.blood), which a test compares with the PNG. Scale by whole pixels without smoothing. |
+| Desktop app, its toolbar and launchers | [Cinder PNG](../assets/logos/cinder.png) | Derive platform sizes from the transparent 1254 × 1254 original. Keep the whole silhouette and its padding. `make app` makes the Mac sizes; [the Linux one](../packaging/bloody-meld.png) is 256 × 256. |
+| Terminal help | [8-bit SVG](../assets/logos/cinder-8bit.svg) and [32 × 32 PNG](../assets/logos/cinder-8bit.png) | Edit on the SVG's 32 × 32 grid. Keep the PNG in sync, and [the copy in the program](../src/cinder.blood), which a test compares with the PNG. The terminal shows it at half size, each pixel the average of four. |
 
 The pixel version simplifies the bevels so the spiral survives at small sizes. Check both
 versions on light and dark backgrounds at the size people will actually see. Recent versions of
@@ -49,6 +49,14 @@ meaning survives without colour.
   and syntax highlighting leave the changed text readable in both themes. A test checks that every
   colour of code has a contrast of at least 4.5 to 1 on all of them.
 
+- The code colour schemes keep the hues of the originals. Where a colour can't be read on every
+  kind of change, change how light it is, not its hue.
+
+## In the window
+
+Cinder is at the left of the toolbar, and in the Dock on a Mac. On a Mac the toolbar starts below a strip
+with the app's name, because the system draws the window buttons there.
+
 ## Terminal help
 
 | Invocation | Result |
@@ -57,8 +65,8 @@ meaning survives without colour.
 | Opening the app from the desktop without files, or `bloody-meld --newtab` | Open the empty comparison window. |
 | `bloody-meld ./help` or `bloody-meld -- help` | Treat `help` as a path. |
 
-Keep the first usage line visible alongside a compact icon. That takes 80 columns and at least
-256 colours. If the terminal is too narrow, lacks colour support or has colour disabled, show
+Show Cinder small, 16 columns by 8 lines, with the name and version right below it and the help after
+that. It takes at least 256 colours. If the terminal is narrower than 16 columns, lacks colour support or has colour disabled, show
 plain help. Redirected help must contain only text, with no escape sequences. Keep artwork out
 of version output, errors and data intended for scripts.
 

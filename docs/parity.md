@@ -1,7 +1,7 @@
 # Parity with Meld
 
 What Meld does, taken from its source, and what Bloody Meld does today.
-`[x]` works and is tested. `[ ]` is still to do. What is missing and what we do differently is explained at the end.
+`[x]` works and is tested. `[ ]` is [for later](plan.md#8-later). What is missing and what we do differently is explained at the end.
 
 ## Comparing files
 
@@ -11,7 +11,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Overview maps, linked scrolling, changed characters marked inside a line
 - [x] Go to line, change pane, save as, save all
 - [x] Merge everything from only the left or only the right
-- [x] Syntax highlighting
+- [x] Syntax highlighting, with a choice of language and colour scheme
+- [x] An overview map that shows the code in miniature
 - [x] Line numbers, current line, spaces and tabs, and the overview map can be switched on and off
 - [x] Line wrapping, by word or by letter
 - [x] Tab width, and spaces instead of tabs
@@ -34,13 +35,15 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 ## Comparing folders
 
 - [x] Two and three folders, copying, trash, opening files, next and previous difference
-- [x] Show or hide same, modified and new files
+- [x] Show or hide same, modified and new files, remembered between runs
+- [x] An overview map
+- [x] Stop a scan with Escape
 - [x] Name filters that can be switched one by one and edited
 - [x] Ignore upper and lower case in names, and different ways to write accents
 - [x] Compare by size and date only, with a chosen precision
 - [x] Ignore symbolic links
 - [x] Text filters apply to files in folders, and files that match only because of a filter say so
-- [x] Choose the columns: size, date, permissions
+- [x] Choose the columns (size, date, permissions) and their order
 - [x] Select several items at once
 - [x] Mark two items and compare them
 - [x] Expand and collapse everything in a folder
@@ -58,7 +61,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Remove, delete from disk, mark as resolved
 - [x] Select several files at once
 - [x] Commit window with several lines, a margin, Git's prepared message, and earlier messages
-- [x] The output of Git's commands
+- [x] The output of Git's commands, which can be cleared
+- [x] Find a name in the list
 - [x] Choose which side is local, and the order of the panes in a conflict
 - [x] Mercurial, Subversion, Bazaar, Darcs and CVS
 
@@ -72,6 +76,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Open a saved `.meldcmp` comparison
 - [x] A list of keyboard shortcuts, and About
 - [x] File dialogs on Linux
+- [ ] Remember a maximised window
 - [ ] Drop files on the window
 - [ ] Translations
 
@@ -81,10 +86,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
   the "Open…" button above a pane, or the command line.
 - **Translations.** The app is in English only. Meld has 52 translations, but they fit
   Meld's own sentences, so most would have to be written again.
-- **Smaller things.** An overview map for folders; choosing the language for syntax colours; clearing the
-  list of commands in version control; Escape to stop a folder scan; finding a name in the version
-  control list; remembering a maximised window and which files (same, modified, new) are shown.
-  In a low window, a long menu doesn't scroll along with the arrow keys.
+- **Remember a maximised window.** The size is remembered, but Blood doesn't say whether the window is
+  maximised.
 
 ## What we do differently
 
@@ -104,5 +107,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - **File dialogs on Linux** come from `zenity` or `kdialog`. Without them you type or paste the path.
 - **Encodings** other than UTF-8, UTF-16 and Latin-1 are converted by the `iconv` program.
 - **Archives** open with the `tar` and `unzip` programs, and are read-only.
+- **Colour schemes** are Usual, GitHub, Solarized and Monokai. Some colours are lighter or darker than in the
+  originals, so that code stays readable on every kind of change.
 - **Syntax colours** cover the languages Blood's highlighter knows, which is fewer than GtkSourceView.
 - **Settings are our own.** They are in `~/.config/bloody-meld`; Meld's settings aren't imported.

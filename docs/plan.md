@@ -1,6 +1,6 @@
 # Bloody Meld: plan
 
-Written 29 December 2026, for version 0.1.0. The steps are in the order to do them.
+Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the order to do them.
 
 ## Where we are
 
@@ -10,20 +10,17 @@ Written 29 December 2026, for version 0.1.0. The steps are in the order to do th
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. Wayland and Intel/AMD are untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 99 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
-| Missing from Meld | Dropping files on the window, translations, and a few smaller things. See the [parity checklist](parity.md). |
+| Tests | 108 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
 
 This is a rewrite of Meld, so doing what Meld does comes before anything new. The
-[parity checklist](parity.md) lists what Meld does; 58 of its 60 items work. Left to do:
+[parity checklist](parity.md) lists what Meld does; 62 of its 65 items work, and the
+other three are [for later](#8-later). Left to do:
 
 - Try the app by hand on a Mac. The tests don't cover a real macOS window: ⌘W closing a tab and not the
-  app, the file picker, copy and paste, trackpad scrolling, full screen.
-- The [smaller things](parity.md#not-done) that are missing, such as an overview map for folders.
-- Typing in very large files that differ a lot, which takes about a second per key.
-- Dropping files on the window, which has to be added to Blood's window library first.
-- Translations.
+  app, the file picker, copy and paste, trackpad scrolling, full screen, Cinder in the Dock.
 
 ## 2. Help agents resolve conflicts
 
@@ -127,7 +124,7 @@ Blood has no coverage report, so I measured it by breaking the code on purpose, 
 | Window: commands, drawing, clicking on arrows | 6 of 32 |
 | **Total** | **51 of 91** |
 
-There were 37 tests then and there are 99 now, and much of the window code is new, so measure again first.
+There were 37 tests then and there are 108 now, and much of the window code is new, so measure again first.
 
 A few of the missed breaks change nothing a person would notice. These matter, most important first:
 
@@ -202,6 +199,15 @@ nothing about whether it would build on Windows.
 - Replace what only works on macOS and Linux: the `cp`, `gio` and `gsettings` commands, and file paths that
   assume `/`.
 - Then add it to the automatic tests and releases.
+
+## 8. Later
+
+The last three things Meld does that we don't. None of them holds up the steps above.
+
+- **Translations.** The app is in English only. Meld's 52 translations fit its own sentences, so most would have
+  to be written again.
+- **Dropping files on the window.** Blood's window library has to support it first.
+- **Remembering a maximised window.** Blood has to say whether the window is maximised first.
 
 ## Decisions needed
 

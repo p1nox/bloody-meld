@@ -14,8 +14,10 @@
 <img src="assets/icons/blood.svg" height="16" alt=""> [Blood](https://github.com/anomalyco/blood) as one
 self-contained native program, with no Python or GTK.
 
+This is an alpha, version 0.0.1. Expect rough edges, and keep your work in version control.
+
 - Compare two or three files side by side, edit them in place, and push changes across with a click.
-  You also get syntax colours, line wrapping, search with regular expressions, and filters for what to ignore.
+  You also get syntax colours in four schemes, line wrapping, search with regular expressions, and filters for what to ignore.
 - Merge three ways. Changes that don't conflict merge by themselves; conflicts wait for you.
 - Compare two or three folders or archives, and copy files between them.
 - Compare pictures.
@@ -98,6 +100,7 @@ On macOS, use ⌘ for Ctrl and ⌃⌘ for Alt.
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | Ctrl+F, Ctrl+G, Ctrl+Shift+G | Find, next match, previous match |
 | Ctrl+I | Go to line |
+| Escape | Close the search; in folders, stop the scan |
 | Ctrl+R | Reload |
 | Ctrl+M (⇧⌘M on macOS) | Commit |
 | Ctrl+Shift+O | Open in another program |
@@ -125,7 +128,7 @@ can see the resemblance in the logo, and the name was too cool not to own 👹 �
 ## Not here yet
 
 - **Windows.** Bloody Meld runs on macOS and Linux only.
-- **From Meld:** dropping files on the window, and translations.
+- **From Meld:** dropping files on the window, translations, and remembering a maximised window.
 
 The [checklist](docs/parity.md) compares every feature with Meld's. The [design notes](docs/design.md)
 explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next.
