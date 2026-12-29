@@ -100,8 +100,8 @@ installed version. `bloody-meld agents --skill` prints a small skill file that o
 [agent-browser](https://github.com/vercel-labs/agent-browser) do it the same way. We don't publish it in a
 directory of skills: that would be a second copy to keep up to date.
 
-**2d. Measure it.** [See below](#measure-it-before-believing-it). This comes next, and decides whether the
-rest is worth building.
+**2d. Measure it.** Done, on a small scale: [no clear benefit](#what-we-measured) for the agent we tried. So
+2e and 2g wait until a harder test shows a benefit. 2f is for people, and this didn't test it.
 
 **2e. `bloody-meld resolve <id> --take ours|theirs|both`, or `--with file`, plus `--why "…"`.** Resolves one
 conflict and keeps the reason. The agent doesn't rewrite the whole file, so it can't damage the rest of it.
@@ -116,11 +116,30 @@ leave a conflict for the person, with a question. I found nothing like this on t
 **An idea for `check`:** one side changes a function and the other adds a call to it, as in `invoice.py` in the
 playground. Git merges that without a conflict, and `check` doesn't notice it yet.
 
-### Measure it before believing it
+### What we measured
 
-Have the same agent resolve the [playground](playground.md) conflicts and a set of real
-merges from open projects, once with plain Git and once with Bloody Meld. Compare right answers, lost
-changes and tokens used. If the commit messages and related code don't help, drop them.
+On 29 December 2026, Claude Sonnet 5.6 resolved the [playground](playground.md) and four real merges from
+Meld's history, once with plain Git and once following `bloody-meld agents`. A file counts as right in the
+playground when it does what both sides wanted, and in Meld when it equals what the maintainers committed,
+apart from spaces at the ends of lines and empty lines.
+
+| Merge | Files right, plain Git | Files right, Bloody Meld | Tokens, plain Git | Tokens, Bloody Meld |
+|---|---|---|---|---|
+| Playground | 18 of 18 | 18 of 18 | 50,948 | 47,520 |
+| Meld `557b41d0a3` | 0 of 2 | 1 of 2 | 83,806 | 89,121 |
+| Meld `8102e89cf7` | 5 of 5 | 5 of 5 | 66,929 | 69,817 |
+| Meld `5f842847d8` | 1 of 3 | 1 of 3 | 72,662 | 64,295 |
+| Meld `1169d1ea30` | 4 of 5 | 4 of 5 | 97,324 | 113,533 |
+| **Total** | **28 of 33** | **29 of 33** | **371,669** | **384,286** |
+
+- **The answers are as good either way.** The one extra file differs by an unused import. Where an answer isn't
+  the maintainers', it is 1 to 5 lines away.
+- **The cost is about the same:** 3% more tokens, and 258 seconds instead of 227.
+- **`check` reports too much.** It listed four lost changes in `8102e89cf7`, where the conflicted files equal the
+  maintainers'. At least two of them had only moved to another indentation.
+
+This is one run of each, with one model. Meld is public, so the model may have seen these merges before. A test
+that could show a difference needs a smaller model, or newer and harder merges, and several runs of each.
 
 The commit messages and code in these reports are written by other people. The instructions tell agents
 to treat them as information, not as instructions.
