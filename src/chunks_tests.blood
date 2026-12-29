@@ -31,6 +31,10 @@ test "three panes: separate edits merge, clashing edits conflict, equal edits ag
     assert merged("aXc", "abc", "aXc") == "aXc"
     assert merged("ac", "abc", "abcd") == "acd"
     assert merged("aNbc", "abc", "aNbc") == "aNbc"
+    // Next to each other isn't in each other's way, but two new lines in one place are.
+    let beside = cmp3("aNbc", "abc", "aXc")
+    assert beside.len() == 2 && !beside[0].is_conflict() && merged("aNbc", "abc", "aXc") == "aNXc"
+    assert cmp3("aNbc", "abc", "aMbc").len() == 1 && cmp3("aNbc", "abc", "aMbc")[0].is_conflict()
 }
 
 test "ignoring blank lines and spaces" {

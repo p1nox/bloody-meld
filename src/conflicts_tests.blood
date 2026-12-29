@@ -2,10 +2,11 @@ namespace meld.conflicts
 
 /// What is said about `result`, for a file where both sides changed `b`, we removed `e` and they
 /// added `h`.
-priv fn said(result: str) -> Vec<str> {
+priv fn said(result: str) -> Vec<str> { [std.text.join([f.what.clone(), f.missing.replace("\n", ","), f.text.replace("\n", ",")], "/") for f in found(result)] }
+
+priv fn found(result: str) -> Vec<Finding> {
     let whole = "a\n<<<<<<< x\nours\n||||||| y\nb\n=======\ntheirs\n>>>>>>> z\nc\nd\nf\ng\nh\ni"
-    let found = look("f", whole.split("\n"), "a\nours\nc\nd\nf\ng\ni".split("\n"), "a\ntheirs\nc\nd\ne\nf\ng\nh\ni".split("\n"), result.split("\n"))
-    [std.text.join([f.what.clone(), f.missing.replace("\n", ","), f.text.replace("\n", ",")], "/") for f in found]
+    look("f", whole.split("\n"), "a\nours\nc\nd\nf\ng\ni".split("\n"), "a\ntheirs\nc\nd\ne\nf\ng\nh\ni".split("\n"), result.split("\n"))
 }
 
 test "check: what is lost, new, or changed for no reason" {
@@ -24,7 +25,19 @@ test "check: what is lost, new, or changed for no reason" {
     // Moved into something else: worth a look, but not lost.
     assert said("a\nif x\n  ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["new/ours/if x,  ours"]
     assert said("a\nours\ntheirs\nc\nd\nf\ng\n  h\ni") == ["outside/h/  h"]
+    assert found("a\nours\ntheirs\nc\nd\nf\ng\ni")[0].say.contains("theirs") && found("a\nours\ntheirs\nc\nd\ne\nf\ng\nh\ni")[0].say.contains("ours")
+    assert found("a\ntheirs\nc\nd\nf\ng\nh\ni")[0].say.contains("our change")
     // The line next to the conflict went with it.
     assert said("ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["outside/a/"]
     assert said("a\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\nc") == ["markers//"]
+}
+
+test "check: a file that is gone, or that is only one side's" {
+    let both = Stages { path: "f", ids: ["b", "o", "t"] }
+    let says: fn(Option<Finding>) -> str = |f: Option<Finding>| if f is .Some(x) { x.say.clone() } else { "" }
+    assert says(decided(both, "", false)).contains("both sides") && says(decided(both, "o", true)).contains("our version") && says(decided(both, "t", true)).contains("their version") && says(decided(both, "x", true)).contains("neither")
+    let mine = Stages { path: "f", ids: ["b", "o", ""] }
+    assert says(decided(mine, "", false)).contains("our changes") && says(decided(mine, "o", true)).contains("They deleted")
+    let yours = Stages { path: "f", ids: ["b", "", "t"] }
+    assert says(decided(yours, "", false)).contains("their changes") && says(decided(yours, "t", true)).contains("We deleted")
 }

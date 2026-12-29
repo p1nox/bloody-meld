@@ -193,6 +193,7 @@ test "commands, and paths with the same names" {
 }
 
 test "commands for agents" {
+    assert parse(["-n", "a"])?.newtab && parse(["--newtab", "a"])?.newtab && !parse(["a"])?.newtab
     assert parse(["conflicts"])?.conflicts == .Some("") && parse(["conflicts", "--json", "feature"])?.conflicts == .Some("feature") && parse(["conflicts", "--json"])?.json
     assert parse(["check"])?.check && parse(["agents", "--skill"])?.skill && parse(["check", "-h"])?.help
     assert parse(["./check", "b"])?.tabs == [["./check", "b"]]

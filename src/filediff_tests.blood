@@ -162,6 +162,12 @@ test "searching with patterns, whole words and groups" {
     f.replacement = "\\1y"
     f.replace_all()
     assert text(f, 0) == "dog concat Cat\n1y 22y"
+    // A doubled backslash is one backslash, and what follows it is plain text.
+    f.set_query("22y")
+    f.replacement = "\\\\1"
+    f.replace_all()
+    assert text(f, 0) == "dog concat Cat\n1y \\1"
+    f.step_history(true)
     f.set_query("(")
     assert !f.message.is_empty()
     f.use_regex = false

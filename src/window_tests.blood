@@ -77,6 +77,49 @@ pub fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env
 
 pub fn line(r: Rig, pane: u64, n: u64) -> str { r.held.app.tabs[r.held.app.cur].file.panes[pane].text.lines[n].clone() }
 
+/// Every piece of text in the window: how far down, how far right, and what it says.
+priv fn pieces(r: Rig) -> Vec<(i64, i64, str)> {
+    let buffers = ui.engine.FrameBuffers.new()
+    buffers.ensure_for(r.scene.slab.v.decl, r.scene.slab.shown)
+    ui.engine.encode_gpu(r.scene.slab.v.decl, r.scene.slab.shown, ui.tokens.Theme.Dark, mut buffers)
+    let bytes = if buffers.text.is_empty() { r.scene.slab.v.decl.bytes.view_of() } else { buffers.text.view_of() }
+    let out: Vec<(i64, i64, str)> = []
+    for t in buffers.runs {
+        let from = t.byte_off.to_u64()
+        let at = std.simd.f32x4.to_array(t.rect)
+        out.push((at[1].to_i64(), at[0].to_i64(), std.text.from_utf8_lossy(bytes[from..from + t.byte_len.to_u64()])))
+    }
+    out.sort()
+    out
+}
+
+/// What the window says, a row at a time from the top, with two spaces between pieces.
+pub fn drawn(r: Rig) -> Vec<str> {
+    let rows: Vec<Vec<(i64, str)>> = []
+    let y: i64 = -100
+    for (top, x, text) in pieces(r) {
+        if top > y + 4 { rows.push([]) }
+        rows[rows.len() - 1].push((x, text.clone()))
+        y = top
+    }
+    for i in 0..rows.len() { rows[i].sort() }
+    [std.text.join([t.1.clone() for t in row], "  ") for row in rows]
+}
+
+/// Clicks on a piece of text, on the row with `label`.
+pub fn Rig.tap(mut r: Rig, label: str, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let all = pieces(r)
+    for (y, _, l) in all {
+        if l != label { continue }
+        for (top, x, t) in all {
+            if t == text && top - y < 8 && y - top < 8 {
+                r.click(x.to_f32() + 3.0, top.to_f32() + 6.0)
+                return
+            }
+        }
+    }
+}
+
 /// A fresh folder in the system's temporary folder.
 pub fn fresh() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-window-${std.sys.Clock.now()}"

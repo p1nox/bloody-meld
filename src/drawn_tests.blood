@@ -1,0 +1,96 @@
+// What the window says, read back as text.
+namespace meld.app
+
+/// The first row with `part` in it.
+priv fn row(r: Rig, part: str) -> str {
+    for l in drawn(r) { if l.contains(part) { return l.clone() } }
+    ""
+}
+
+test "a folder comparison says what each side has" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for s in ["a", "b"] { std.sys.Fs.make_dir_all("$dir/$s/sub")? }
+        for (path, text) in [("a/same", "1"), ("b/same", "1"), ("a/mod", "12"), ("b/mod", "3"), ("a/only", "x")] { std.sys.write_text("$dir/$path", text)? }
+        let r = rig(["$dir/a", "$dir/b"])
+        assert row(r, "Comparing").contains("Esc stops it")
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.send(.Do(.Flip { flag: .DateColumn }))
+        assert row(r, "sub") == "▸  sub/  ▸  sub/" && row(r, "mod") == "mod  2 B  mod  1 B"
+        assert row(r, "only") == "only  1 B  – only" && row(r, "same") == "same  1 B  same  1 B"
+        assert row(r, "differ") == "2 files differ"
+        // Without room for columns, names stay.
+        r.send(.Resize { w: 700.0, h: 500.0 })
+        assert row(r, "mod") == "mod  mod"
+        r.send(.Resize { w: 1280.0, h: 500.0 })
+        for flag in [meld.prefs.Flag.ShowSame, .ShowModified, .ShowNew] {
+            assert row(r, "Nothing to show").is_empty()
+            r.send(.Do(.Flip { flag }))
+        }
+        assert row(r, "Nothing to show") == "Nothing to show"
+    }
+}
+
+test "the list of changed files says what happened to each" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        changed(dir, ["one", "three", "two"])?
+        std.sys.write_text("$dir/extra", "x\n")?
+        assert meld.dirdiff.run("sh", ["-c", "cd '$dir' && git add one two && rm three"]) == ""
+        std.sys.write_text("$dir/two", "newer\n")?
+        let r = rig([dir.clone()])
+        assert row(r, "one") == "Modified  Staged  one" && row(r, "two") == "Modified  Partly staged  two"
+        assert row(r, "three") == "Deleted  Not staged  three" && row(r, "extra") == "New  Not staged  extra"
+        assert row(r, "On main") == "4 files  On main" && row(r, "Nothing has changed").is_empty()
+        assert meld.dirdiff.run("sh", ["-c", "cd '$dir' && git add -A && git commit -qm two"]) == ""
+        r.press(.Refresh)
+        assert row(r, "Nothing has changed") == "Nothing has changed since the last commit"
+    }
+}
+
+test "menus show what is on, and the shortcuts" {
+    provide { std.sys.Host } {
+        let r = rig([])
+        r.send(.CompareBlank)
+        r.send(.Do(.Menu { which: .Filters }))
+        assert row(r, "✓  Ignore case").is_empty()
+        r.send(.Do(.IgnoreCase))
+        r.send(.Do(.Menu { which: .Filters }))
+        assert !row(r, "✓  Ignore case").is_empty()
+        r.send(.Cancel)
+        r.send(.Do(.Menu { which: .Languages }))
+        let ticked: fn(Rig) -> Vec<str> = |r: Rig| [l.clone() for l in drawn(r) if l.starts_with("✓  ")]
+        assert ticked(r) == ["✓  Find out from the file"]
+        r.send(.Do(.Language { ix: 8 }))
+        r.send(.Do(.Menu { which: .Languages }))
+        assert ticked(r) == ["✓  Python"]
+        r.send(.Cancel)
+        // The keys in the menus are the ones Meld has, or close to them on a Mac.
+        let mac = on_mac()
+        for (cmd, on_a_mac, elsewhere) in [(Cmd.PushLeft, "⌃⌘←", "Alt+←"), (Cmd.PushRight, "⌃⌘→", "Alt+→"), (Cmd.NextChange, "⌘D", "Ctrl+D"), (Cmd.SaveAs, "⇧⌘S", "Ctrl+Shift+S"), (Cmd.Commit, "⇧⌘M", "Ctrl+M"), (Cmd.DeleteChange, "⌃⌘Delete", "Alt+Delete")] {
+            assert keys_of(cmd) == if mac { on_a_mac } else { elsewhere }
+        }
+        let names = [e.label.clone() for e in r.held.app.entries(.Encodings)]
+        for i in 0..names.len() { assert names.find_index { n => n == names[i] } == .Some(i) }
+    }
+}
+
+test "the buttons in the preferences go the way they point" {
+    provide { std.sys.Host } {
+        let r = rig([])
+        r.press(.Prefs)
+        assert row(r, "Width of a tab") == "Width of a tab  −  8  +"
+        r.tap("Width of a tab", "−")
+        assert row(r, "Width of a tab") == "Width of a tab  −  7  +" && r.held.app.prefs.look.tab_width == 7
+        r.tap("Width of a tab", "+")
+        r.tap("Width of a tab", "+")
+        assert row(r, "Width of a tab") == "Width of a tab  −  9  +"
+        let was = r.held.app.prefs.folders.precision_ns
+        r.send(.Do(.Step { what: .Dates, up: true }))
+        assert r.held.app.prefs.folders.precision_ns > was
+        r.send(.Do(.Step { what: .Dates, up: false }))
+        assert r.held.app.prefs.folders.precision_ns == was
+    }
+}

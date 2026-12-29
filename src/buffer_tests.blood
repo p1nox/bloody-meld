@@ -6,6 +6,8 @@ test "line endings and encodings are detected" {
     assert text(b"a\nb\n").eol == .Lf
     assert text(b"a\r\nb").eol == .CrLf
     assert text(b"a\rb").eol == .Cr
+    // Lines added to a file of one line, or that starts with an empty one, end like most do.
+    assert text(b"one").eol == .Lf && text(b"").eol == .Lf && text(b"\na").lines == ["", "a"]
     assert text(b"a\r\nb\nc").lines == ["a\r", "b", "c"]
     assert text(b"\xEF\xBB\xBFhi").encoding == .Utf8Bom
     assert text(b"caf\xE9").lines == ["café"]
@@ -51,4 +53,8 @@ test "UTF-16 files are read and written back unchanged" {
     }
     assert decode_as(b"h\x00i\x00", .Utf16 { big: false, bom: false }) is .Some(t) && t.lines == ["hi"]
     assert decode_as(b"h\x00i", .Utf16 { big: false, bom: false }) is .None && decode_as(b"\xFF", .Utf8) is .None
+}
+
+test "the word under the pointer" {
+    assert word_at("ab cd", 0) == (0, 2) && word_at("ab cd", 1) == (0, 2) && word_at("ab cd", 2) == (2, 3) && word_at("ab cd", 5) == (3, 5) && word_at("", 0) == (0, 0)
 }
