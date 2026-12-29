@@ -136,7 +136,7 @@ apart from spaces at the ends of lines and empty lines.
   the maintainers', it is 1 to 5 lines away.
 - **The cost is about the same:** 3% more tokens, and 258 seconds instead of 227.
 - **`check` reports too much.** It listed four lost changes in `8102e89cf7`, where the conflicted files equal the
-  maintainers'. At least two of them had only moved to another indentation.
+  maintainers'. Two of them had only moved to another indentation, and it no longer calls those lost.
 
 This is one run of each, with one model. Meld is public, so the model may have seen these merges before. A test
 that could show a difference needs a smaller model, or newer and harder merges, and several runs of each.

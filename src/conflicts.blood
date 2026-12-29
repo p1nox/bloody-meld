@@ -552,10 +552,13 @@ priv fn filled(lines: [str]) -> Vec<str> { [l.clone() for l in lines if !l.trim(
 /// The lines of `a` that aren't in `b`.
 priv fn without(a: [str], b: [str]) -> Vec<str> { [l.clone() for l in filled(a) if !holds(b, l)] }
 
-priv fn count(lines: [str], one: str) -> u64 {
-    let n: u64 = 0
-    for l in lines { if l == one { n += 1 } }
-    n
+/// Whether there are fewer of a line than there were. Putting code inside something else indents it,
+/// and that isn't losing it.
+priv fn fewer(now: [str], was: [str], one: str) -> bool {
+    let n: i64 = 0
+    for l in was { if l.trim() == one.trim() { n += 1 } }
+    for l in now { if l.trim() == one.trim() { n -= 1 } }
+    n > 0
 }
 
 /// Whether a line says which one it is. A lone bracket can come from anywhere.
@@ -598,7 +601,7 @@ priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: 
         let said = false
         for (theirs_side, side) in [(false, h.ours.clone()), (true, h.theirs.clone())] {
             // What the side added and isn't there, and what it took away and is back.
-            let missing: Vec<str> = [l.clone() for l in without(without(side, h.base), now) if count(result, l) < count(whole.both, l)]
+            let missing: Vec<str> = [l.clone() for l in without(without(side, h.base), now) if fewer(result, whole.both, l)]
             let back: Vec<str> = [l.clone() for l in without(h.base, side) if now.contains(l) && telling(l)]
             if !new.is_empty() || (missing.is_empty() && back.is_empty()) { continue }
             said = true
@@ -622,7 +625,7 @@ priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: 
         if was.is_empty() && now.is_empty() { continue }
         let from: Option<bool> = .None
         for k in kept {
-            let gone = was.any { l => k.after.contains(l) && !k.before.contains(l) }
+            let gone = was.any { l => k.after.contains(l) && !k.before.contains(l) && fewer(result, whole.both, l) }
             let back = k.at + 1 >= c.a0 && k.at <= c.a1 + 1 && now.any { l => telling(l) && k.before.contains(l) && !k.after.contains(l) }
             if gone || back { from = .Some(k.theirs) }
         }

@@ -21,6 +21,9 @@ test "check: what is lost, new, or changed for no reason" {
     assert said("a\nours\ntheirs\nc\nd\ne\nf\ng\nh\ni") == ["lost//e"]
     assert said("a\nours\ntheirs\nc\nd\nf\nG\nh\ni") == ["outside/g/G"]
     assert said("a\nours\ntheirs\nd\nc\nd\nf\ng\nh\ni") == ["outside//d"]
+    // Moved into something else: worth a look, but not lost.
+    assert said("a\nif x\n  ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["new/ours/if x,  ours"]
+    assert said("a\nours\ntheirs\nc\nd\nf\ng\n  h\ni") == ["outside/h/  h"]
     // The line next to the conflict went with it.
     assert said("ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["outside/a/"]
     assert said("a\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\nc") == ["markers//"]
