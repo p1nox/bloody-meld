@@ -93,8 +93,8 @@ it above the other side's lines.
 - **Windows.** Bloody Meld runs on macOS and Linux only.
 - **From Meld:** dropping files on the window, and translations.
 
-The [checklist](docs/parity.md) compares every feature with Meld's, and the [plan](docs/plan.md) has
-what comes next.
+The [checklist](docs/parity.md) compares every feature with Meld's. The [design notes](docs/design.md)
+explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next.
 
 On Linux, install `zenity` or `kdialog` to choose files in a dialog. Without them you can type or
 paste paths.

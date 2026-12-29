@@ -188,7 +188,13 @@ The README covers building, using it with Git, and the keys. Still missing:
 First, put the project online:
 
 - Push to GitHub (`p1nox/bloody-meld`) and make the repository public.
-- Pick a logo from `assets/logos` and use it for the macOS app and the Linux menu entry, which have no icon yet.
+- [ ] **Use [Cinder](design.md#cinder) in the app and CLI.**
+  - Package the full-colour icon in the macOS app bundle and install it with the Linux desktop
+    entry. Check the Dock and Linux app menu, including a launch without files.
+  - Show 8-bit Cinder with [terminal help](design.md#terminal-help) for `bloody-meld` with no
+    arguments, `bloody-meld help`, `-h` and `--help`. Keep desktop launches opening the empty window.
+  - Update the usage text and test all four forms, plain output when piped or colour is disabled,
+    and opening a path called `help` with `./help` or `-- help`.
 - Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD.
 
 Then make it easy to install:
