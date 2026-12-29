@@ -15,12 +15,19 @@ install: bloody-meld
 ifeq ($(shell uname),Linux)
 	install -d "$(DESTDIR)$(PREFIX)/share/applications"
 	install -m 644 packaging/bloody-meld.desktop "$(DESTDIR)$(PREFIX)/share/applications/bloody-meld.desktop"
+	install -d "$(DESTDIR)$(PREFIX)/share/icons/hicolor/256x256/apps"
+	install -m 644 packaging/bloody-meld.png "$(DESTDIR)$(PREFIX)/share/icons/hicolor/256x256/apps/bloody-meld.png"
 endif
 
 # A macOS app you can keep in the Dock or in /Applications.
 app: bloody-meld
 	rm -rf "$(APP)"
-	mkdir -p "$(APP)/Contents/MacOS"
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources" build/icon.iconset
+	set -e; for s in 16 32 128 256 512; do \
+	  sips -z $$s $$s assets/logos/cinder.png --out build/icon.iconset/icon_$${s}x$$s.png >/dev/null; \
+	  sips -z $$((s * 2)) $$((s * 2)) assets/logos/cinder.png --out build/icon.iconset/icon_$${s}x$$s@2x.png >/dev/null; \
+	done
+	iconutil -c icns build/icon.iconset -o "$(APP)/Contents/Resources/AppIcon.icns"
 	cp packaging/Info.plist "$(APP)/Contents/Info.plist"
 	cp bloody-meld "$(APP)/Contents/MacOS/bloody-meld"
 	codesign --force --sign - "$(APP)"

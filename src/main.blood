@@ -3,7 +3,9 @@ namespace meld
 
 priv fn shell(a: meld.app.App, mut sh: ui.app.Shell<ui.app.Main, meld.app.Msg>) {
     let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: a.prefs.width, h: a.prefs.height }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask, tabbed: true }
-    sh.window_with(ui.app.MAIN, "${a.tabs[a.cur].title()} – Bloody Meld", ui.app.WindowSpec { kind, theme: if a.dark { .Dark } else { .Light } })
+    // On Wayland the first title names the app, which is how the desktop finds its icon.
+    let title = if a.named { "${a.tabs[a.cur].title()} – Bloody Meld" } else { "Bloody Meld" }
+    sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind, theme: if a.dark { .Dark } else { .Light } })
     sh.on_close(.Do(.Quit))
     sh.on_change { i => .Resize { w: i.w, h: i.h } }
     sh.on_quit(.Do(.Quit))
@@ -113,6 +115,7 @@ pub fn main() -> u8 {
             }
             if !started {
                 started = true
+                a.named = true
                 let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: a.cur }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
             }
             let now = std.sys.Clock.now()

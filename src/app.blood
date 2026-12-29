@@ -123,6 +123,8 @@ pub struct App {
     pub menu: Option<Menu> = .None
     pub input: str = ""
     pub finding: bool = false
+    /// Whether the window has opened, and so has given the desktop its name.
+    pub named: bool = false
     pub prefs: meld.prefs.Prefs = meld.prefs.Prefs {}
     /// Settings and recent comparisons are written to disk. Off in tests.
     pub keep: bool = false
