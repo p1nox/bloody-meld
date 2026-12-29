@@ -3,7 +3,10 @@ namespace meld.fileview
 
 pub const HEADER: f32 = 28.0
 pub const LINK: f32 = 52.0
-const MAP: f32 = 14.0
+pub const MAP: f32 = 14.0
+/// The overview map when it shows the code, and the height of a row in it.
+const MAP_CODE: f32 = 84.0
+const TINY: f32 = 2.5
 const ARROW: f32 = 20.0
 
 pub enum Msg {
@@ -185,9 +188,11 @@ priv fn edit_key(key: ui.KeyIn, m: ui.Mods) -> Option<Msg> {
 /// The node that takes the keys of pane `i`, in the view drawn under `parent`.
 pub fn code_id(parent: ui.Id, i: u64) -> ui.Id { parent.child("panes").child("pane").index(i).child("clip").child("code") }
 
+priv fn map_width(f: meld.filediff.FileDiff) -> f32 { if !f.look.map { 0.0 } else if f.look.map_code { MAP_CODE } else { MAP } }
+
 pub fn pane_width(f: meld.filediff.FileDiff, w: f32) -> f32 {
     let n = f.panes.len().to_f32()
-    std.num.max<f32>((w - (if f.look.map { MAP * 2.0 } else { 0.0 }) - LINK * (n - 1.0)) / n, 40.0)
+    std.num.max<f32>((w - (map_width(f) * 2.0) - LINK * (n - 1.0)) / n, 40.0)
 }
 
 pub fn gutter(f: meld.filediff.FileDiff, pane: u64) -> f32 {
@@ -603,32 +608,80 @@ pub fn arrow_at(f: meld.filediff.FileDiff, i: u64, x: f32, y: f32) -> Option<(u6
 
 // ---- The overview of a whole file, which is also its scrollbar ----
 
+/// Shows which part of a map is on screen.
+pub fn window<M>(mut v: ui.View<M>, p: meld.theme.Palette, w: f32, y: f32, h: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.5, y, w - 1.0, h), fill: p.ui.text.with_alpha(0.04), radius: 3.0, border_w: 1.0, border_color: p.ui.text.with_alpha(0.35) })
+}
+
+/// How large a row is in a map, and how far the map itself is scrolled. A map of changes always fits.
+/// One with code can be longer than the window, and then moves along with the text.
+priv fn map_scale(f: meld.filediff.FileDiff, pane: u64) -> (f32, f32) {
+    let rows = f.rows(pane).to_f32()
+    if !f.look.map_code { return (f.page * f.line_h / std.num.max<f32>(rows * f.line_h, f.page), 0.0) }
+    let rest = std.num.max<f32>(rows * f.line_h - f.page, 1.0)
+    (TINY, std.num.max<f32>(rows * TINY - f.page, 0.0) * std.num.min<f32>(f.panes[pane].scroll / rest, 1.0))
+}
+
+test "a map with code shows the end of a long file when that is on screen" {
+    let f = meld.filediff.FileDiff { panes: [meld.filediff.Pane { text: meld.buffer.Text { lines: ["x" for _ in 0..1000u64] } }], page: 500.0, line_h: 20.0 }
+    assert map_scale(f, 0) == (0.5, 0.0)
+    f.look.map_code = true
+    assert map_scale(f, 0) == (TINY, 0.0)
+    f.panes[0].scroll = 19_500.0
+    assert map_scale(f, 0) == (TINY, 1000.0 * TINY - 500.0)
+}
+
 priv fn map<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, pane: u64, dragging: bool, send: |move Msg| -> M) {
-    v.col_at("map", pane, ui.Box { w: .Fixed { pt: MAP }, h: .Fill }) { mut v =>
+    let w = map_width(f)
+    let (row, off) = map_scale(f, pane)
+    v.col_at("map", pane, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
         let head = v.style(ui.Style { bg: .Some(p.gutter) })
         v.rect("head", ui.Box { h: .Fixed { pt: HEADER }, style: head })
-        v.col("strip", ui.Box { h: .Fill, style: head }) { mut v =>
-            let total = std.num.max<f32>(f.rows(pane).to_f32() * f.line_h, f.page)
+        let clip = v.style(ui.Style { bg: .Some(p.gutter), clip_children: true })
+        v.col("strip", ui.Box { h: .Fill, style: clip }) { mut v =>
             for c in f.changes {
                 let .Some(r) = c.range(pane) else { continue }
-                let (_, ink) = fill(p, c, one_sided(c, pane))
-                let y = f.y_of(pane, r.0) / total * f.page
-                bar(mut v, 2.0, y, MAP - 4.0, std.num.max<f32>(f.y_of(pane, r.1) / total * f.page - y, 2.0), ink)
+                let (soft, strong) = fill(p, c, one_sided(c, pane))
+                let y = f.row_top(pane, r.0).to_f32() * row - off
+                let h = std.num.max<f32>(f.row_top(pane, r.1).to_f32() * row - off - y, 2.0)
+                if y > f.page { break }
+                if y + h > 0.0 { bar(mut v, if f.look.map_code { 0.0 } else { 2.0 }, y, if f.look.map_code { w } else { w - 4.0 }, h, if f.look.map_code { soft } else { strong }) }
             }
-            let top = f.panes[pane].scroll / total * f.page
-            let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(0.5, top, MAP - 1.0, f.page * f.page / total), fill: p.ui.text.with_alpha(0.04)
-                radius: 3.0, border_w: 1.0, border_color: p.ui.text.with_alpha(0.35)
-            })
+            if f.look.map_code { tiny(mut v, f, p, pane, off, w) }
+            window(mut v, p, w, f.panes[pane].scroll / f.line_h * row - off, f.page / f.line_h * row)
         }
         v.describe_label("Overview of pane ${pane + 1}")
         v.on_input { move e => match e.kind {
-            .Down { button: .Left, clicks: _ } => .Send(send(.Jump { pane, at: e.y / f.page }))
+            .Down { button: .Left, clicks: _ } => .Send(send(.Jump { pane, at: (e.y + off) / row / std.num.max<f32>(f.rows(pane).to_f32(), f.page / f.line_h) }))
+            // Dragging goes by the height of the window, as the map moves under the pointer.
             .Move => if dragging { .Send(send(.Jump { pane, at: e.y / f.page })) } else { .Pass }
             .Up { button: _ } => .Send(send(.Release))
             .Cancel => .Send(send(.Release))
             .Wheel { dx, dy, precise: _ } => .Send(send(.Wheel { pane, dx, dy }))
             _ => .Pass
         } }
+    }
+}
+
+/// The code of a map: every word as a line in its colour.
+priv fn tiny<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Palette, pane: u64, off: f32, w: f32) {
+    let lines = f.panes[pane].text.lines.view_of()
+    let first = f.line_of(pane, (off / TINY).to_u64())
+    let last = std.num.min<u64>(f.line_of(pane, ((off + f.page) / TINY).to_u64()) + 1, lines.len())
+    let colors = f.panes[pane].colors.spans(f.panes[pane].text.lines, first, last)
+    for l in first..last {
+        let y = f.row_top(pane, l).to_f32() * TINY - off
+        let text = lines[l]
+        let (col, i): (u64, u64) = (0, 0)
+        while i < text.len() && col.to_f32() < w {
+            let (from, start) = (i, col)
+            let blank = text.byte(i) is ' ' | '\t'
+            while i < text.len() && (text.byte(i) is ' ' | '\t') == blank {
+                let next = meld.buffer.next_char(text, i)
+                col += cell(text, i, next, col, f.look.tab_width)
+                i = next
+            }
+            if !blank { bar(mut v, 3.0 + start.to_f32(), y, (col - start).to_f32(), TINY - 1.0, color_at(p, colors[l - first], [], 0, l, from, i).0.scale_alpha(0.7)) }
+        }
     }
 }

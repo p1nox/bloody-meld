@@ -11,6 +11,12 @@ struct Mark { line: u64, lexer: syntax.Lexer }
 /// The lexers of one pane, in the order of their lines. Empty when there is nothing to colour.
 pub struct Marks { at: Vec<Mark> = [] }
 
+/// The languages to choose from, and the lexer's name for each.
+pub const LANGUAGES: [(str, str); 14] = [
+    ("Find out from the file", ""), ("None", "plain"), ("Blood", "blood"), ("C, C++ and Objective-C", "c"), ("Diff", "diff"), ("JavaScript and TypeScript", "tsx"), ("JSON", "json")
+    ("Kotlin", "kotlin"), ("Python", "python"), ("Rust", "rust"), ("Shell", "sh"), ("SQL", "sql"), ("Swift", "swift"), ("YAML and TOML", "yaml")
+]
+
 /// The lexer's name for the language of a file, from its name or its first line.
 pub fn language(path: str, first: str) -> str {
     let name = (try std.path.file_name(path)).ok() ?? path.clone()

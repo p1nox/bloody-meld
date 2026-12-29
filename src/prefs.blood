@@ -7,6 +7,24 @@ pub enum Theme { System, Light, Dark }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Wrap { Off, Word, Letter }
 
+/// The colours of code.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Scheme { Usual, GitHub, Solarized, Monokai }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Column { Size, Date, Permissions }
+
+/// The columns of a folder tab, from left to right.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Columns { pub first: Column = .Size, pub second: Column = .Date, pub third: Column = .Permissions }
+
+pub fn Columns.all(c: Columns) -> [Column; 3] { [c.first, c.second, c.third] }
+
+/// Swaps the second column (1) or the third (2) with the one before it.
+pub fn Columns.move_left(mut c: Columns, ix: u64) {
+    c = if ix == 1 { Columns { first: c.second, second: c.first, third: c.third } } else { Columns { first: c.first, second: c.third, third: c.second } }
+}
+
 /// A named filter the user can switch on and off: a regular expression for text, or shell
 /// patterns separated by spaces for file names.
 @derive(Eq, Show, std.Json)
@@ -23,6 +41,9 @@ pub struct Look {
     pub current_line: bool = true
     pub show_spaces: bool = false
     pub map: bool = true
+    /// The overview maps show the code, not only where the changes are.
+    pub map_code: bool = false
+    pub scheme: Scheme = .Usual
 }
 
 /// How folders are compared and shown.
@@ -41,6 +62,10 @@ pub struct Folders {
     pub size: bool = true
     pub date: bool = true
     pub permissions: bool = false
+    pub columns: Columns = Columns {}
+    pub show_same: bool = true
+    pub show_modified: bool = true
+    pub show_new: bool = true
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -105,8 +130,8 @@ pub fn name_filters() -> Vec<Filter> {
 /// Everything that is either on or off.
 @derive(Copy, Eq, Show)
 pub enum Flag {
-    Syntax, LineNumbers, CurrentLine, Spaces, Map, SpacesForTabs
-    Shallow, IgnoreLinks, FilterFiles, NameCase, Accents, SizeColumn, DateColumn, ModeColumn
+    Syntax, LineNumbers, CurrentLine, Spaces, Map, MapCode, SpacesForTabs
+    Shallow, IgnoreLinks, FilterFiles, NameCase, Accents, SizeColumn, DateColumn, ModeColumn, ShowSame, ShowModified, ShowNew
     GitModified, GitNormal, GitUntracked, GitIgnored, GitFlat, GitConsole, LocalLeft, LocalFirst, Margin, BreakLines
 }
 
@@ -119,10 +144,11 @@ priv fn turn(mut b: bool) -> bool {
 priv fn switch(mut l: Look, mut d: Folders, mut g: Git, f: Flag) -> bool {
     match f {
         .Syntax => turn(mut l.syntax), .LineNumbers => turn(mut l.line_numbers), .CurrentLine => turn(mut l.current_line)
-        .Spaces => turn(mut l.show_spaces), .Map => turn(mut l.map), .SpacesForTabs => turn(mut l.spaces_for_tabs)
+        .Spaces => turn(mut l.show_spaces), .Map => turn(mut l.map), .MapCode => turn(mut l.map_code), .SpacesForTabs => turn(mut l.spaces_for_tabs)
         .Shallow => turn(mut d.shallow), .IgnoreLinks => turn(mut d.ignore_links), .FilterFiles => turn(mut d.filter_text)
         .NameCase => turn(mut d.ignore_case), .Accents => turn(mut d.normalize)
         .SizeColumn => turn(mut d.size), .DateColumn => turn(mut d.date), .ModeColumn => turn(mut d.permissions)
+        .ShowSame => turn(mut d.show_same), .ShowModified => turn(mut d.show_modified), .ShowNew => turn(mut d.show_new)
         .GitModified => turn(mut g.modified), .GitNormal => turn(mut g.normal), .GitUntracked => turn(mut g.untracked)
         .GitIgnored => turn(mut g.ignored), .GitFlat => turn(mut g.flat), .GitConsole => turn(mut g.console)
         .LocalLeft => turn(mut g.local_on_left), .LocalFirst => turn(mut g.local_first)
@@ -172,6 +198,8 @@ pub fn load() -> (Prefs, str) needs { std.sys.Env, std.sys.Fs } {
 pub fn Prefs.tidy(mut p: Prefs) {
     p.font_size = std.num.clamp<f32>(p.font_size, 7.0, 32.0)
     p.look.tab_width = std.num.clamp<u64>(p.look.tab_width, 1, 24)
+    let c = p.folders.columns
+    if c.first == c.second || c.second == c.third || c.first == c.third { p.folders.columns = Columns {} }
     p.git.margin = std.num.clamp<u64>(p.git.margin, 20, 400)
     p.width = std.num.clamp<f32>(p.width, 980.0, 6000.0)
     p.height = std.num.clamp<f32>(p.height, 420.0, 4000.0)
@@ -268,10 +296,13 @@ test "settings survive a round trip, and older files keep their defaults" {
     p.flip(.GitFlat)
     assert !p.git.flat && !p.on(.GitFlat) && p.on(.Syntax)
     p.text_filters[2].on = true
+    p.folders.columns.move_left(2)
+    p.folders.columns.move_left(1)
+    assert p.folders.columns.all() == [.Permissions, .Size, .Date]
     assert std.json.decode<Prefs>(std.json.encode(p))? == p
-    let old = std.json.decode<Prefs>("{\"font_size\": 900, \"look\": {\"tab_width\": 4}, \"gone\": 1}")?
+    let old = std.json.decode<Prefs>("{\"font_size\": 900, \"look\": {\"tab_width\": 4}, \"folders\": {\"columns\": {\"second\": \"Size\"}}, \"gone\": 1}")?
     old.tidy()
-    assert old.font_size == 32.0 && old.look.tab_width == 4 && old.look.syntax && old.name_filters.len() == 5
+    assert old.folders.columns == Columns {} && old.font_size == 32.0 && old.look.tab_width == 4 && old.look.syntax && old.name_filters.len() == 5
 }
 
 test "Meld's saved comparisons" {

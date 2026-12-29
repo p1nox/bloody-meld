@@ -424,7 +424,7 @@ test "what is selected stays selected when rows move" {
         while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
         assert names(r) == "one zed"
         // What is hidden is no longer selected, and nothing takes its place.
-        r.send(.Do(.ShowSame))
+        r.send(.Do(.Flip { flag: .ShowSame }))
         assert names(r) == "zed"
     }
 }
@@ -450,7 +450,7 @@ test "the keys work after a tab or a menu closes, and a folder tab notices a sav
         r.key(.Down, ui.Mods {})
         assert r.held.app.tabs[0].dir.list.row == 1
         r.send(.Do(.Menu { which: .View }))
-        r.send(.Do(.ShowNew))
+        r.send(.Do(.Flip { flag: .ShowNew }))
         r.key(.Up, ui.Mods {})
         assert r.held.app.tabs[0].dir.list.row == 0
     }
@@ -489,5 +489,77 @@ test "pictures under version control are shown as pictures" {
         let t = r.held.app.tabs[1].pictures.all.view_of()
         assert t.len == 2 && t[0].w == 1 && t[1].w == 2
         r.held.app.clean_up()
+    }
+}
+
+test "a menu taller than the window follows the arrow keys and the wheel" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\n", "two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.send(.Resize { w: 1280.0, h: 300.0 })
+        r.send(.Do(.Menu { which: .View }))
+        let n = r.held.app.entries(.View).len()
+        let seen = false
+        for _ in 0..n {
+            r.key(.Down, ui.Mods {})
+            let .Some(m) = r.held.app.menu else { break }
+            let .Some(at) = m.at else { break }
+            let from = m.from.to_u64()
+            assert from <= at && menu_height(r.held.app.entries(.View)[from..at + 1].to_vec()) <= 284.0
+            if at == n - 1 { seen = from > 0 }
+        }
+        assert seen
+        r.send(.MenuWheel { dy: -5000.0 })
+        assert r.held.app.menu is .Some(m) && m.from == 0.0
+        r.send(.MenuWheel { dy: 5000.0 })
+        assert r.held.app.menu is .Some(m) && m.from > 0.0 && m.from < n.to_f32()
+    }
+}
+
+test "folders: Escape stops the scan, what is shown is remembered, and the map scrolls" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for side in ["l", "r"] {
+            std.sys.Fs.make_dir_all("$dir/$side/in")?
+            for i in 0..60u64 { std.sys.write_text("$dir/$side/f$i", if i == 7 { side } else { "same" })? }
+            std.sys.write_text("$dir/$side/in/deep", side)?
+        }
+        let r = rig(["$dir/l", "$dir/r"])
+        assert r.held.app.tabs[0].dir.scanning()
+        r.key(.Escape, ui.Mods {})
+        assert !r.held.app.tabs[0].dir.scanning() && r.held.app.tabs[0].dir.nodes[1].state is .Pending && r.held.app.tabs[0].dir.message.starts_with("Stopped")
+        r.press(.Refresh)
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert r.held.app.tabs[0].dir.nodes[0].state is .Modified
+        r.send(.Glide { at: 1.0 })
+        assert r.held.app.tabs[0].dir.list.scroll > 0.0
+        r.send(.Release)
+        r.send(.Do(.Flip { flag: .ShowSame }))
+        assert r.held.app.tabs[0].dir.rows().len() == 2
+        let _ = r.held.app.open(["$dir/l", "$dir/r"])
+        assert r.held.app.cur == 1 && !r.held.app.tabs[1].dir.show.same
+        r.send(.Do(.MoveColumn { ix: 1 }))
+        assert r.held.app.prefs.folders.columns.first is .Date
+    }
+}
+
+test "code is coloured as the language someone chooses, until they choose the file's own" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "def a(): pass\n", "def b(): pass\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        assert r.held.app.tabs[0].file.language.is_empty()
+        for i in 0..meld.highlight.LANGUAGES.len { if meld.highlight.LANGUAGES[i].1 == "python" { r.send(.Do(.Language { ix: i })) } }
+        r.press(.Refresh)
+        let f = r.held.app.tabs[0].file
+        assert f.language == "python" && f.panes[0].colors.spans(f.panes[0].text.lines, 0, 1)[0][0].tone is .Keyword
+        r.send(.Do(.Flip { flag: .MapCode }))
+        r.send(.Do(.Scheme { to: .Monokai }))
+        r.send(.Do(.Language { ix: 0 }))
+        assert r.held.app.tabs[0].file.language.is_empty() && r.held.app.prefs.look.map_code && r.held.app.prefs.look.scheme is .Monokai
     }
 }

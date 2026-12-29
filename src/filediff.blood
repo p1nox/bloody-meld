@@ -83,6 +83,8 @@ pub struct FileDiff {
     /// Leaves out the text filters in this tab only.
     pub unfiltered: bool = false
     pub language: str = ""
+    /// The user chose the language, so it stays when the files change.
+    pub picked: bool = false
     /// Scroll the panes together.
     pub linked: bool = true
     /// Lines that must line up: one line for each pane, in order.
@@ -354,7 +356,7 @@ pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.
     f.forget(pane)
     f.sync.clear()
     f.loose = [.None; 3]
-    f.language = ""
+    if !f.picked { f.language = "" }
     // The other panes are coloured for the old one.
     for p in mut f.panes { p.ready = .None }
     f.hushed = false
@@ -452,6 +454,13 @@ pub fn FileDiff.marks(f: FileDiff, pane: u64, first: u64, last: u64) -> Vec<Vec<
         all.push(move out)
     }
     all
+}
+
+/// Colours the code as another language, or as the files' own when that is empty.
+pub fn FileDiff.speak(mut f: FileDiff, language: str) {
+    f.picked = !language.is_empty()
+    f.language = language.clone()
+    f.relook()
 }
 
 /// Works out the colours and the wrapped rows of every pane that changed: only around `touch` if that

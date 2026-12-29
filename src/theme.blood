@@ -4,6 +4,7 @@ namespace meld.theme
 pub struct Palette {
     /// The font of the code.
     pub code: u8 = ui.FACE_MONO
+    pub scheme: meld.prefs.Scheme = .Usual
     pub ui: ui.Theme
     pub kit: ui.tokens.Theme
     pub gutter: ui.Color
@@ -53,35 +54,45 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+/// Keywords, strings, comments, numbers, types, functions and properties, for a light and a dark
+/// window. The hues of the known schemes are their own. How light they are is changed where they
+/// could not be read on every kind of change.
+priv fn inks(s: meld.prefs.Scheme, dark: bool) -> [u32; 7] {
+    match (s, dark) {
+        (.Usual, false) => [0x802200, 0x204d0e, 0x3f444a, 0x5f2590, 0x084b54, 0x174088, 0x5d3e00]
+        (.Usual, true) => [0xffab80, 0x9fd27c, 0xbabfc6, 0xdaacff, 0x7fd4d9, 0x94c1ff, 0xe3c57c]
+        (.GitHub, false) => [0x85161e, 0x0a3069, 0x3f444a, 0x04418c, 0x762c00, 0x501fac, 0x04418c]
+        (.GitHub, true) => [0xffa9a3, 0xa5d6ff, 0xbabfc5, 0x83c5ff, 0xffac63, 0xd5aeff, 0x83c5ff]
+        (.Solarized, false) => [0x3e4700, 0x144b47, 0x3c4545, 0x7d1b4b, 0x554000, 0x13466a, 0x762c0d]
+        (.Solarized, true) => [0xb1cc00, 0x51d2c8, 0xb7c0c0, 0xedadcc, 0xf0b600, 0x90c5eb, 0xf3af93]
+        (.Monokai, false) => [0x880434, 0x4a440d, 0x454338, 0x4800ca, 0x094b57, 0x354a0a, 0x663701]
+        (.Monokai, true) => [0xfda5c5, 0xe6db74, 0xc2bfb3, 0xcdb2ff, 0x66d9ef, 0xa6e22e, 0xfdae52]
+    }
+}
+
 /// The colour of a piece of code.
 pub fn Palette.tone(p: Palette, t: syntax.Tone) -> ui.Color {
-    let dark = p.kit is .Dark
-    let c: u32 = match t {
-        .Keyword => if dark { 0xffab80 } else { 0x802200 }
-        .StringLit => if dark { 0x9fd27c } else { 0x204d0e }
-        .Comment => if dark { 0xbabfc6 } else { 0x3f444a }
-        .Number | .Constant => if dark { 0xdaacff } else { 0x5f2590 }
-        .Type => if dark { 0x7fd4d9 } else { 0x084b54 }
-        .Function => if dark { 0x94c1ff } else { 0x174088 }
-        .Property | .Info => if dark { 0xe3c57c } else { 0x5d3e00 }
+    let k: u64 = match t {
+        .Keyword => 0, .StringLit => 1, .Comment => 2, .Number | .Constant => 3, .Type => 4, .Function => 5, .Property | .Info => 6
         .Addition => return p.new_ink
         .Deletion => return p.error_ink
         _ => return p.ui.text
     }
-    rgb(c)
+    rgb(inks(p.scheme, p.kit is .Dark)[k])
 }
 
 /// How bright a colour looks, from 0 to 1, as the web's contrast rules count it. The parts of a colour are linear already.
 priv fn light(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
 test "code stays readable on every change, selected or found, in both themes" {
-    for dark in [false, true] {
+    for dark in [false, true] { for scheme in [meld.prefs.Scheme.Usual, .GitHub, .Solarized, .Monokai] {
         let p = palette(dark)
+        p.scheme = scheme
         for t in [syntax.Tone.Plain, .Keyword, .StringLit, .Comment, .Number, .Type, .Function, .Property, .Addition, .Deletion] {
             for fill in [p.ui.bg, p.insert, p.replace, p.conflict, p.inline] { for over in [ui.Color.clear(), p.selection, p.found] {
                 let (a, b) = (light(p.tone(t)), light(ui.Color.over_srgb(fill, ui.Color { a: 1.0, ..over }, over.a)))
                 assert (std.num.max<f32>(a, b) + 0.05) / (std.num.min<f32>(a, b) + 0.05) >= 4.5
             } }
         }
-    }
+    } }
 }

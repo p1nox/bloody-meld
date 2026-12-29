@@ -241,3 +241,18 @@ test "their side of a Subversion conflict is the highest revision" {
         assert vc.sides("f") is .Some(both) && both.1.text.lines[0] == "ten" && both.0.text.lines[0] == "mine"
     }
 }
+
+test "finding a name opens the closed folder it is in" {
+    let vc = Vc { query: "DEEP", items: [Item { path: "a/deep.txt", from: "a/deep.txt", kind: .Modified, staged: false, unstaged: true }, Item { path: "b/top.txt", from: "b/top.txt", kind: .Modified, staged: false, unstaged: true }], closed: ["a", "b"] }
+    vc.show.flat = false
+    vc.arrange()
+    vc.find(true, 500.0)
+    assert vc.current() == .Some(0) && vc.closed == ["b"]
+    vc.query = "nowhere"
+    vc.find(false, 500.0)
+    assert vc.current() == .Some(0) && vc.message.contains("nowhere")
+    vc.items.clear()
+    vc.arrange()
+    vc.find(true, 500.0)
+    assert vc.current() is .None
+}

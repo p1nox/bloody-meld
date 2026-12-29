@@ -137,16 +137,16 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
         .View => {
             let out: Vec<Entry> = match t.kind {
                 .Dir => [
-                    ticked("Same files", .ShowSame, t.dir.show.same), ticked("Modified files", .ShowModified, t.dir.show.modified), ticked("New files", .ShowNew, t.dir.show.new)
-                    rule(), a.flag("Size", .SizeColumn), a.flag("Date", .DateColumn), a.flag("Permissions", .ModeColumn), rule()
+                    a.flag("Same files", .ShowSame), a.flag("Modified files", .ShowModified), a.flag("New files", .ShowNew)
+                    rule(), a.flag("Size", .SizeColumn), a.flag("Date", .DateColumn), a.flag("Permissions", .ModeColumn), rule(), a.flag("Overview map", .Map), rule()
                 ]
                 .Vc => [
                     a.flag("Changed files", .GitModified), a.flag("Unchanged files", .GitNormal), a.flag("New files", .GitUntracked), a.flag("Ignored files", .GitIgnored)
-                    rule(), a.flag("Flat list", .GitFlat), a.flag("Output of commands", .GitConsole), rule()
+                    rule(), a.flag("Flat list", .GitFlat), a.flag("Output of commands", .GitConsole), only(does("Clear the output", .ClearOutput), !t.vc.log.is_empty()), rule()
                 ]
                 .File => [
                     a.flag("Colour code", .Syntax), a.flag("Line numbers", .LineNumbers), a.flag("Mark the current line", .CurrentLine)
-                    a.flag("Spaces and tabs", .Spaces), a.flag("Overview maps", .Map), ticked("Scroll together", .Link, t.file.linked), rule()
+                    a.flag("Spaces and tabs", .Spaces), a.flag("Overview maps", .Map), only(a.flag("Code in the overview maps", .MapCode), a.prefs.look.map), ticked("Scroll together", .Link, t.file.linked), rule()
                     ticked("Don't wrap lines", .Wrap { to: .Off }, a.prefs.look.wrap is .Off), ticked("Wrap between words", .Wrap { to: .Word }, a.prefs.look.wrap is .Word)
                     ticked("Wrap anywhere", .Wrap { to: .Letter }, a.prefs.look.wrap is .Letter), rule()
                 ]
@@ -163,7 +163,7 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
             match t.kind {
                 .File => {
                     out.append_cloned([
-                        does("Save as…", .SaveAs), does("Save all", .SaveAll), does("Copy or save as a patch…", .Patch), does("Read again as…", .Menu { which: .Encodings })
+                        does("Save as…", .SaveAs), does("Save all", .SaveAll), does("Copy or save as a patch…", .Patch), does("Read again as…", .Menu { which: .Encodings }), does("Colour as…", .Menu { which: .Languages })
                         ticked("Read-only", .Lock, t.file.panes[t.file.focus].read_only), does("Go to line…", .GoToLine), rule()
                     ])
                     out.append_cloned(outside())
@@ -175,7 +175,7 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
                     out.push(rule())
                 }
                 .Vc => {
-                    out.append_cloned([does("Earlier commit messages…", .Menu { which: .Messages }), rule()])
+                    out.append_cloned([does("Find a name…", .Find), does("Earlier commit messages…", .Menu { which: .Messages }), rule()])
                     out.append_cloned(outside())
                     out.push(rule())
                 }
@@ -192,6 +192,14 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
         .Messages => {
             let out: Vec<Entry> = [Entry { label: if a.messages.is_empty() { "Nothing yet" } else { "Earlier commit messages" } }]
             for i in 0..a.messages.len() { out.push(does(a.messages[i].lines()[0], .Message { ix: i })) }
+            out
+        }
+        .Languages => {
+            let out: Vec<Entry> = [Entry { label: "Colour the code as" }]
+            for i in 0..meld.highlight.LANGUAGES.len {
+                let (label, name) = meld.highlight.LANGUAGES[i]
+                out.push(ticked(label, .Language { ix: i }, if t.file.picked { name == t.file.language } else { i == 0 }))
+            }
             out
         }
         .Encodings => {
@@ -279,7 +287,20 @@ pub fn App.move_menu(mut a: App, down: bool) {
         at = if down { (at + 1) % n } else { (at + n - 1) % n }
         if entries[at].cmd is .Some(_) && !entries[at].off { break }
     }
-    a.menu = .Some(Menu { which: m.which, x: m.x, y: m.y, at: .Some(at) })
+    // With the first choice, show the heading above it too.
+    let top = entries.find_index { e => e.cmd is .Some(_) && !e.off } ?? 0
+    let from: u64 = if at == top { 0 } else { std.num.min<u64>(m.from.to_u64(), at) }
+    while from < at && menu_height(entries[from..at + 1]) > a.h - 16.0 { from += 1 }
+    a.menu = .Some(Menu { which: m.which, x: m.x, y: m.y, at: .Some(at), from: from.to_f32() })
+}
+
+/// Scrolls a menu that is taller than the window, as far as its last line.
+pub fn App.roll_menu(mut a: App, dy: f32) {
+    let .Some(m) = a.menu else { return }
+    let entries = a.entries(m.which)
+    let most: u64 = 0
+    while menu_height(entries[most..entries.len()]) > a.h - 16.0 { most += 1 }
+    a.menu = .Some(Menu { which: m.which, x: m.x, y: m.y, at: m.at, from: std.num.clamp<f32>(m.from + dy / MENU_ROW, 0.0, most.to_f32()) })
 }
 
 // ---- Commands ----
@@ -321,6 +342,14 @@ pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             a.prefs.flip(flag)
             let compares = flag is .Shallow | .IgnoreLinks | .FilterFiles | .NameCase | .Accents
             a.settle(compares, mut cmds)
+        }
+        .Scheme { to } => {
+            a.prefs.look.scheme = to
+            a.save_prefs()
+        }
+        .MoveColumn { ix } => {
+            a.prefs.folders.columns.move_left(ix)
+            a.save_prefs()
         }
         .Wrap { to } => {
             a.prefs.look.wrap = to
@@ -572,6 +601,7 @@ priv fn App.run_file(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys
         .MergeRight => if focus + 1 < a.tabs[t].file.panes.len() { a.tabs[t].file.pull_all(focus + 1, focus) }
         .Sync => a.tabs[t].file.toggle_sync()
         .ClearSync => a.tabs[t].file.clear_sync()
+        .Language { ix } => a.tabs[t].file.speak(meld.highlight.LANGUAGES[ix].1)
         .Link => a.tabs[t].file.linked = !a.tabs[t].file.linked
         .Lock => a.tabs[t].file.lock(focus)
         .Swap => {
@@ -654,13 +684,6 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             a.tabs[t].dir.message = ""
             a.tabs[t].dir.hushed = false
             a.tabs[t].dir.rescan()
-        }
-        .ShowSame | .ShowModified | .ShowNew => {
-            let was = a.tabs[t].dir.picked()
-            if c is .ShowSame { a.tabs[t].dir.show.same = !a.tabs[t].dir.show.same }
-            if c is .ShowModified { a.tabs[t].dir.show.modified = !a.tabs[t].dir.show.modified }
-            if c is .ShowNew { a.tabs[t].dir.show.new = !a.tabs[t].dir.show.new }
-            a.tabs[t].dir.repick(was)
         }
         .SelectAll => a.select_rows()
         .NextChange => a.tabs[t].dir.next_change(true)
@@ -784,6 +807,16 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
         .Refresh => {
             a.tabs[t].vc.message = ""
             a.tabs[t].vc.refresh()
+        }
+        .ClearOutput => a.tabs[t].vc.log.clear()
+        .Find => {
+            a.finding = true
+            a.layout()
+            cmds.focus(root_id().child("findbar").child("query"))
+        }
+        .FindNext | .FindPrev => {
+            let page = a.page()
+            a.tabs[t].vc.find(c is .FindNext, page)
         }
         .Commit => {
             let n = a.tabs[t].vc.elsewhere

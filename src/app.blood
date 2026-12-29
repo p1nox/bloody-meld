@@ -30,9 +30,9 @@ pub enum Cmd {
     Sync, ClearSync, Swap, Link, Lock, Patch, ReadAs { ix: u64 }, OpenOutside, OpenFolder, CopyPath
     Refresh, NewTab, CloseTab, NextTab, PrevTab, Quit, Fullscreen, ZoomIn, ZoomOut, ZoomReset
     IgnoreSpace, IgnoreCase, IgnoreBlank, TextFilter { ix: u64 }, NameFilter { ix: u64 }, Unfilter, Hush
-    Open, Trash, ShowSame, ShowModified, ShowNew, Mark, CompareMark, ExpandAll, CollapseAll
-    Stage, Unstage, Revert, Commit, Remove, Resolve, Pull, Push, Message { ix: u64 }
-    Flip { flag: meld.prefs.Flag }, Wrap { to: meld.prefs.Wrap }, Theme { to: meld.prefs.Theme }, Step { what: Number, up: bool }
+    Open, Trash, Mark, CompareMark, ExpandAll, CollapseAll
+    Stage, Unstage, Revert, Commit, Remove, Resolve, Pull, Push, Message { ix: u64 }, ClearOutput
+    Flip { flag: meld.prefs.Flag }, Wrap { to: meld.prefs.Wrap }, Theme { to: meld.prefs.Theme }, Scheme { to: meld.prefs.Scheme }, Language { ix: u64 }, MoveColumn { ix: u64 }, Step { what: Number, up: bool }
     AddFilter { text: bool }, DropFilter { text: bool, ix: u64 }
     Recent { ix: u64 }, Menu { which: Which }, Prefs, Keys, About
 }
@@ -42,7 +42,7 @@ pub enum Cmd {
 pub enum Number { Font, Tab, Margin, Dates }
 
 @derive(Copy, Eq, Show)
-pub enum Which { Changes, Filters, View, More, Pane, Row, Recent, Encodings, Messages }
+pub enum Which { Changes, Filters, View, More, Pane, Row, Recent, Encodings, Messages, Languages }
 
 @derive(Copy, Eq, Show)
 pub enum Field { Query, Replacement, Input, Path1, Path2, Path3, FilterName { text: bool, ix: u64 }, FilterPattern { text: bool, ix: u64 }, Font, Editor, Encodings }
@@ -97,6 +97,10 @@ pub enum Msg {
     Browse { want: Want }
     Browsed { want: Want, path: str }
     MenuMove { down: bool }
+    MenuWheel { dy: f32 }
+    /// A click or drag on the overview map of a folder tab, as a fraction of the list.
+    Glide { at: f32 }
+    Release
     MenuPick
     PatchSide { from: u64, to: u64 }
     PatchCopy
@@ -111,7 +115,8 @@ pub enum Msg {
     Resize { w: f32, h: f32 }
 }
 
-pub struct Menu { pub which: Which, pub x: f32, pub y: f32, pub at: Option<u64> = .None }
+/// `from` is the first line to draw, when not all of them fit.
+pub struct Menu { pub which: Which, pub x: f32, pub y: f32, pub at: Option<u64> = .None, pub from: f32 = 0.0 }
 
 /// A command that may take long, run by the main loop while the window stays usable.
 pub struct Job { pub argv: Vec<str>, pub dir: str }
@@ -450,7 +455,10 @@ priv fn App.configure_file(mut a: App, t: u64) {
 
 priv fn App.configure_dir(mut a: App, t: u64) needs {} {
     a.tabs[t].dir.options = a.options
+    let was = a.tabs[t].dir.picked()
     a.tabs[t].dir.rules = a.prefs.folders
+    a.tabs[t].dir.show = meld.dirdiff.Filter { same: a.prefs.folders.show_same, modified: a.prefs.folders.show_modified, new: a.prefs.folders.show_new }
+    a.tabs[t].dir.repick(was)
     a.tabs[t].dir.names = a.prefs.name_filters.clone()
     a.tabs[t].dir.filters = meld.filters.Text.new(a.prefs.text_filters)
 }
@@ -823,6 +831,13 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         .Browse { want } => a.browse = .Some(want)
         .Browsed { want, path } => a.browsed(want, path, mut cmds)
         .MenuMove { down } => a.move_menu(down)
+        .MenuWheel { dy } => a.roll_menu(dy)
+        .Glide { at } => {
+            a.dragging = true
+            a.tabs[t].dir.list.scroll = at * a.tabs[t].dir.rows().len().to_f32() * meld.list.ROW - a.page() / 2.0
+            a.layout()
+        }
+        .Release => a.dragging = false
         .MenuPick => {
             let .Some(m) = a.menu else { return }
             let .Some(i) = m.at else { return }
@@ -844,8 +859,11 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         .Cancel => {
             if a.menu is .Some(_) {
                 a.menu = .None
-            } else if a.modal is .None {
+            } else if a.modal is .None && a.finding {
                 a.finding = false
+                a.layout()
+            } else if a.modal is .None && a.tabs[t].kind is .Dir && a.tabs[t].dir.scanning() {
+                a.tabs[t].dir.stop()
                 a.layout()
             }
             a.modal = .None
@@ -906,6 +924,9 @@ priv fn App.edit(mut a: App, field: Field, move text: str, mut cmds: ui.Cmds<Msg
         .Query => if a.tabs[t].kind is .Dir {
             a.tabs[t].dir.query = move text
             a.tabs[t].dir.message = ""
+        } else if a.tabs[t].kind is .Vc {
+            a.tabs[t].vc.query = move text
+            a.tabs[t].vc.message = ""
         } else {
             a.tabs[t].file.set_query(text)
         }
@@ -1104,7 +1125,8 @@ pub fn App.focus_id(a: App) -> ui.Id {
     match t.kind {
         .File => meld.fileview.code_id(body, t.file.focus)
         .Vc => if t.writing { meld.fileview.code_id(body.child("note"), 0) } else { body.child("list") }
-        .Dir | .Picture => body.child("list")
+        .Dir => body.child("rows").child("list")
+        .Picture => body.child("list")
         .New => body.child("form").child("path").index(0).child("field")
         .Prefs | .Keys => body.child("page")
     }

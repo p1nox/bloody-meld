@@ -50,6 +50,7 @@ pub struct Vc {
     pub message: str = ""
     /// The commands that ran and what they printed.
     pub log: Vec<str> = []
+    pub query: str = ""
 }
 
 pub struct Failed { pub why: str }
@@ -480,6 +481,31 @@ pub fn Vc.fold(mut vc: Vc, row: u64) -> bool {
     if vc.closed.contains(path) { vc.closed.retain { p => p != path } } else { vc.closed.push(move path) }
     vc.arrange()
     true
+}
+
+/// Selects the next (or previous) row whose name contains the search text. In a closed folder it is
+/// found only if no other row has it, and then the folder opens.
+pub fn Vc.find(mut vc: Vc, forward: bool, page: f32) {
+    let want = std.text.lower(vc.query)
+    if want.is_empty() { return }
+    vc.message = ""
+    for _ in 0..2u64 {
+        let n = vc.rows.len()
+        for k in 1..n + 1 {
+            let r = if forward { (vc.list.row + k) % n } else { (vc.list.row + n * 2 - k) % n }
+            if std.text.lower(vc.rows[r].name).contains(want) {
+                vc.list.select(r, .One, n, page)
+                return
+            }
+        }
+        for it in vc.items {
+            if !std.text.lower(it.path).contains(want) { continue }
+            vc.closed.retain { c => !it.path.starts_with("$c/") }
+            vc.arrange()
+            break
+        }
+    }
+    vc.message = "No name contains “${vc.query}”"
 }
 
 pub fn Vc.current(vc: Vc) -> Option<u64> {

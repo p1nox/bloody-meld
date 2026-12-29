@@ -22,8 +22,9 @@ priv fn menu(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palett
             })
             v.col("panel", ui.Box { w: .Fixed { pt: meld.app.MENU_W }, h: .Fixed { pt: tall }, style: st }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Cancel)
-                v.scroll("items", ui.Box { h: .Fill }) { mut v =>
-                    for i in 0..entries.len() { menu_line(mut v, p, i, entries[i], m.at == .Some(i)) }
+                let clip = v.style(ui.Style { clip_children: true })
+                v.col("items", ui.Box { h: .Fill, style: clip }) { mut v =>
+                    for i in m.from.to_u64()..entries.len() { menu_line(mut v, p, i, entries[i], m.at == .Some(i)) }
                 }
             }
             let said = m.at.map { move i => if i < entries.len() { entries[i].label.clone() } else { "" } } ?? ""
@@ -34,6 +35,7 @@ priv fn menu(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palett
                 .Key { key: .Up, repeat: _ } => .Send(.MenuMove { down: false })
                 .Key { key: .Enter, repeat: _ } => .Send(.MenuPick)
                 .Key { key: .Space, repeat: _ } => .Send(.MenuPick)
+                .Wheel { dx: _, dy, precise: _ } => .Send(.MenuWheel { dy })
                 _ => .Pass
             } }
         }
@@ -211,10 +213,12 @@ priv fn settings(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pa
         switch(mut v, a, p, "Insert spaces instead of tabs", .SpacesForTabs)
         choice(mut v, p, "Long lines", [("Scroll", s.look.wrap is .Off, .Wrap { to: .Off }), ("Wrap words", s.look.wrap is .Word, .Wrap { to: .Word }), ("Wrap anywhere", s.look.wrap is .Letter, .Wrap { to: .Letter })])
         switch(mut v, a, p, "Colour code", .Syntax)
+        choice(mut v, p, "Colours of the code", [("Usual", s.look.scheme is .Usual, .Scheme { to: .Usual }), ("GitHub", s.look.scheme is .GitHub, .Scheme { to: .GitHub }), ("Solarized", s.look.scheme is .Solarized, .Scheme { to: .Solarized }), ("Monokai", s.look.scheme is .Monokai, .Scheme { to: .Monokai })])
         switch(mut v, a, p, "Show line numbers", .LineNumbers)
         switch(mut v, a, p, "Mark the current line", .CurrentLine)
         switch(mut v, a, p, "Show spaces and tabs", .Spaces)
         switch(mut v, a, p, "Show the overview maps", .Map)
+        if s.look.map { switch(mut v, a, p, "Show the code in the overview maps", .MapCode) }
         entry(mut v, p, "Other encodings to try", s.encodings, .Encodings)
         says(mut v, p, "encodings help", "Separated by spaces, for files that aren't Unicode. For example: SHIFT_JIS WINDOWS-1251")
         entry(mut v, p, "Open in this program", s.editor, .Editor)
@@ -237,9 +241,16 @@ priv fn settings(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pa
         switch(mut v, a, p, "Ignore case in names", .NameCase)
         switch(mut v, a, p, "Ignore how accents are stored", .Accents)
         switch(mut v, a, p, "Leave out symbolic links", .IgnoreLinks)
-        switch(mut v, a, p, "Show sizes", .SizeColumn)
-        switch(mut v, a, p, "Show dates", .DateColumn)
-        switch(mut v, a, p, "Show permissions", .ModeColumn)
+        for i in 0..3u64 {
+            let (label, flag): (str, meld.prefs.Flag) = match s.folders.columns.all()[i] { .Size => ("Show sizes", .SizeColumn), .Date => ("Show dates", .DateColumn), .Permissions => ("Show permissions", .ModeColumn) }
+            v.row_at("column", i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                switch(mut v, a, p, label, flag)
+                if i > 0 {
+                    ui.kit.button(mut v, "move", "Move left", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Do(.MoveColumn { ix: i }))
+                    v.describe_label("$label: move left")
+                }
+            }
+        }
 
         head(mut v, p, "Version control")
         switch(mut v, a, p, "Put your copy on the left", .LocalLeft)

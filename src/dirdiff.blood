@@ -151,6 +151,14 @@ pub fn DirDiff.rescan(mut d: DirDiff) needs { std.sys.Fs, std.sys.Clock } {
 
 pub fn DirDiff.scanning(d: DirDiff) -> bool { d.next < d.queue.len() }
 
+/// Leaves the rest of the scan. What wasn't compared yet stays that way.
+pub fn DirDiff.stop(mut d: DirDiff) {
+    d.queue.clear()
+    d.next = 0
+    d.settle_all()
+    d.message = "Stopped before everything was compared. Reload to start again."
+}
+
 pub fn DirDiff.is_dir(d: DirDiff, node: u64) -> bool {
     for s in d.nodes[node].sides { if s is .Some(x) && x.kind is .Dir { return true } }
     false

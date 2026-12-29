@@ -6,13 +6,14 @@ priv fn ink(c: ui.Color, pt: f32, face: u8) -> ui.Style { ui.Style { font: ui.Fo
 pub fn draw(a: meld.app.App, mut v: ui.View<meld.app.Msg>) {
     let p = meld.theme.palette(a.dark)
     p.code = a.face
+    p.scheme = a.prefs.look.scheme
     let t = a.tabs[a.cur]
     let ground = v.style(ui.Style { bg: .Some(p.ui.bg) })
     v.stack("window", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.col("root", ui.Box { h: .Fill }) { mut v =>
             if a.modal is .None && a.menu is .None {
                 for (key, mods, cmd) in meld.app.shortcuts() { v.key(key, mods, .Do(cmd)) }
-                if a.finding { v.key(.Escape, ui.Mods {}, .Cancel) }
+                if a.finding || (t.kind is .Dir && t.dir.scanning()) { v.key(.Escape, ui.Mods {}, .Cancel) }
             }
             if meld.app.on_mac() { title_bar(mut v, a, p) }
             toolbar(mut v, a, p)
@@ -212,12 +213,12 @@ priv fn input(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, key: str, lab
 priv fn findbar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
     let t = a.tabs[a.cur]
     let f = t.file
-    let names = t.kind is .Dir
+    let names = t.kind is .Dir | .Vc
     // The buttons need about 620 points.
     let field = std.num.clamp<f32>((a.w - 640.0) / 2.0, 140.0, 220.0)
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
     v.row("findbar", ui.Box { h: .Fixed { pt: meld.app.FINDBAR }, gap: 6.0, align: .Center, style: st }) { mut v =>
-        input(mut v, p, "query", if names { "Find a name" } else { "Find" }, if names { t.dir.query } else { f.query }, .Fixed { pt: field }, .Query)
+        input(mut v, p, "query", if names { "Find a name" } else { "Find" }, if t.kind is .Dir { t.dir.query } else if names { t.vc.query } else { f.query }, .Fixed { pt: field }, .Query)
         v.on_key(.Enter, ui.Mods {}, .Do(.FindNext))
         v.on_key(.Enter, ui.Mods { shift: true }, .Do(.FindPrev))
         tool(mut v, p, "Previous", .FindPrev)
@@ -258,7 +259,7 @@ priv fn status(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
             let differ: u64 = 0
             for i in 1..d.nodes.len() { if d.nodes[i].state is .Modified | .New && !d.is_dir(i) { differ += 1 } }
             let at = d.current().map { move i => d.nodes[i].problem.clone() } ?? ""
-            let state = if d.scanning() { "Comparing… ${d.next} of ${d.queue.len()}" } else if d.nodes[0].state is .Same | .Filtered { "The folders are the same" } else if d.failed() { "Not everything could be compared" } else if differ == 0 { "The folders differ" } else { "${count(differ, "file")} differ" }
+            let state = if d.scanning() { "Comparing… ${d.next} of ${d.queue.len()}. Esc stops it" } else if d.nodes[0].state is .Pending { "Not everything was compared" } else if d.nodes[0].state is .Same | .Filtered { "The folders are the same" } else if d.failed() { "Not everything could be compared" } else if differ == 0 { "The folders differ" } else { "${count(differ, "file")} differ" }
             (if !at.is_empty() { at } else if d.message.is_empty() { state } else { d.message.clone() }, "")
         }
         .Vc => {
@@ -389,17 +390,19 @@ priv fn heads(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, names: [str],
 priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
     let d = a.tabs[a.cur].dir
     let n = d.roots.len()
-    let w = a.w / n.to_f32()
+    let map: f32 = if a.prefs.look.map { meld.fileview.MAP } else { 0.0 }
+    let w = (a.w - map) / n.to_f32()
     heads(mut v, p, [d.label(i) for i in 0..n], w, d.side)
     let rows = d.rows()
     let clip = v.style(ui.Style { clip_children: true })
-    v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
+    v.row("rows", ui.Box { h: .Fill }) { mut v =>
+    v.col("list", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         let first = (d.list.scroll / meld.list.ROW).to_u64()
         let last = std.num.min<u64>(first + (a.page() / meld.list.ROW).to_u64() + 2, rows.len())
         for r in first..last {
             let y = r.to_f32() * meld.list.ROW - d.list.scroll
             if d.list.has(r) {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, a.w, meld.list.ROW), fill: p.selection.scale_alpha(0.55) })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, a.w - map, meld.list.ROW), fill: p.selection.scale_alpha(0.55) })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.side.to_f32() * w, y, w, meld.list.ROW), fill: p.selection })
             }
         }
@@ -414,10 +417,9 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
                 // Narrow panes show names only.
                 let look = a.prefs.folders
                 let wide = w > 420.0
-                let mode_w: f32 = if wide && look.permissions { 90.0 } else { 0.0 }
-                let date_w: f32 = if wide && look.date { 132.0 } else { 0.0 }
-                let size_w: f32 = if wide && look.size { 74.0 } else { 0.0 }
-                let name_w = w - left - 22.0 - mode_w - date_w - size_w
+                let columns = [c for c in look.columns.all() if wide && (match c { .Size => look.size, .Date => look.date, .Permissions => look.permissions })]
+                let name_w = w - left - 22.0
+                for c in columns { name_w -= column_width(c) }
                 match node.sides[s] {
                     .None => cell(mut v, "– ${fit(node.name, name_w)}", x + left + 16.0, y, name_w, p.dim.with_alpha(0.55), false, false)
                     .Some(side) => {
@@ -425,9 +427,12 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
                         if dir { cell(mut v, if node.open { "▾" } else { "▸" }, x + left, y, 16.0, p.dim, false, false) }
                         let name = "${d.name_on(rows[r], s)}${if dir { "/" } else { "" }}${if side.link.is_empty() { "" } else { " → ${side.link}" }}${if node.state is .Filtered { "  (same once filtered)" } else { "" }}"
                         cell(mut v, fit(name, name_w), x + left + 16.0, y, name_w, color, !(node.state is .Same | .Filtered | .Pending), false)
-                        if size_w > 0.0 && !dir { cell(mut v, size_of(side.size), x + w - 6.0 - date_w - mode_w - size_w, y, size_w - 4.0, p.dim, false, true) }
-                        if mode_w > 0.0 { cell(mut v, mode_text(side.mode), x + w - 6.0 - date_w - mode_w, y, mode_w - 4.0, p.dim, false, true) }
-                        if date_w > 0.0 { cell(mut v, side.when, x + w - 6.0 - date_w, y, date_w - 4.0, p.dim, false, true) }
+                        let at = x + left + 16.0 + name_w
+                        for c in columns {
+                            let says = match c { .Size => if dir { "" } else { size_of(side.size) }, .Date => side.when.clone(), .Permissions => mode_text(side.mode) }
+                            cell(mut v, says, at, y, column_width(c) - 4.0, p.dim, false, true)
+                            at += column_width(c)
+                        }
                     }
                 }
             }
@@ -437,6 +442,39 @@ priv fn folder(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
     v.describe(ui.SELECTABLE, d.current().map { move i => "${d.nodes[i].path}, ${state_name(d.nodes[i].state)}" } ?? "")
     v.describe_label("Files")
     v.on_input { move e => list_event(a, e, d.list, rows.len(), n) }
+    if map > 0.0 { folder_map(mut v, a, p, rows) }
+    }
+}
+
+priv fn column_width(c: meld.prefs.Column) -> f32 { match c { .Size => 74.0, .Date => 132.0, .Permissions => 90.0 } }
+
+/// Where the differences are in the whole list, which is also its scrollbar.
+priv fn folder_map(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette, rows: [u64]) {
+    let d = a.tabs[a.cur].dir
+    let page = a.page()
+    let st = v.style(ui.Style { bg: .Some(p.gutter), clip_children: true })
+    v.col("map", ui.Box { w: .Fixed { pt: meld.fileview.MAP }, h: .Fill, style: st }) { mut v =>
+        let total = std.num.max<f32>(rows.len().to_f32() * meld.list.ROW, page)
+        let r: u64 = 0
+        while r < rows.len() {
+            let from = r
+            let state = d.nodes[rows[r]].state
+            while r < rows.len() && d.nodes[rows[r]].state == state { r += 1 }
+            let color = match state { .Modified => p.replace_line, .New => p.insert_line, .Error => p.conflict_line, _ => continue }
+            let y = from.to_f32() * meld.list.ROW / total * page
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, y, meld.fileview.MAP - 4.0, std.num.max<f32>((r - from).to_f32() * meld.list.ROW / total * page, 2.0)), fill: color })
+        }
+        meld.fileview.window(mut v, p, meld.fileview.MAP, d.list.scroll / total * page, page * page / total)
+    }
+    v.describe_label("Overview of the folders")
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks: _ } => .Send(.Glide { at: e.y / page })
+        .Move => if a.dragging { .Send(.Glide { at: e.y / page }) } else { .Pass }
+        .Up { button: _ } => .Send(.Release)
+        .Cancel => .Send(.Release)
+        .Wheel { dx: _, dy, precise: _ } => .Send(.Scroll { dy })
+        _ => .Pass
+    } }
 }
 
 priv fn state_name(s: meld.dirdiff.State) -> str {
