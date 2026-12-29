@@ -27,6 +27,7 @@ test "check: what is lost, new, or changed for no reason" {
     assert said("a\nours\ntheirs\nc\nd\nf\ng\n  h\ni") == ["outside/h/  h"]
     assert found("a\nours\ntheirs\nc\nd\nf\ng\ni")[0].say.contains("theirs") && found("a\nours\ntheirs\nc\nd\ne\nf\ng\nh\ni")[0].say.contains("ours")
     assert found("a\ntheirs\nc\nd\nf\ng\nh\ni")[0].say.contains("our change")
+    assert found("a\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\nc")[0].line == .Some(2)
     // The line next to the conflict went with it.
     assert said("ours\ntheirs\nc\nd\nf\ng\nh\ni") == ["outside/a/"]
     assert said("a\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\nc") == ["markers//"]

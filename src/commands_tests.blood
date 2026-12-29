@@ -213,3 +213,42 @@ test "a folder and a file inside it count once, and replacing one mentions what 
         assert asks(r).contains("$dir/b/y.") && !asks(r).contains("name filters")
     }
 }
+
+test "undo and redo, finding both ways, and replacing one match" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for n in ["a", "b"] { std.sys.write_text("$dir/$n", "x 1\nx 2\nx 3")? }
+        let r = rig(["$dir/a", "$dir/b"])
+        r.click(400.0, text_y() + 5.0)
+        r.input(.Commit { text: "!" })
+        r.press(.Undo)
+        assert line(r, 0, 0) == "x 1"
+        r.press(.Redo)
+        assert line(r, 0, 0) == "x 1!"
+        r.press(.Undo)
+        r.held.app.tabs[0].file.go_to_line(0)
+        r.held.app.tabs[0].file.set_query("x")
+        for (cmd, at) in [(Cmd.FindNext, 0u64), (Cmd.FindNext, 1), (Cmd.FindNext, 2), (Cmd.FindPrev, 1)] {
+            r.press(cmd)
+            assert r.held.app.tabs[0].file.panes[0].caret.line == at
+        }
+        r.held.app.tabs[0].file.replacement = "y"
+        r.send(.Do(.Replace))
+        assert line(r, 0, 0) == "x 1" && line(r, 0, 1) == "y 2" && line(r, 0, 2) == "x 3"
+        assert r.held.app.tabs[0].file.panes[0].caret.line == 2
+    }
+}
+
+test "the same keys go down and up the list of changed files" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        changed(dir, ["a", "b", "c"])?
+        let r = rig([dir.clone()])
+        for (cmd, at) in [(Cmd.NextChange, 1u64), (Cmd.NextChange, 2), (Cmd.NextChange, 2), (Cmd.PrevChange, 1), (Cmd.PrevChange, 0), (Cmd.PrevChange, 0)] {
+            r.press(cmd)
+            assert r.held.app.tabs[0].vc.list.row == at
+        }
+    }
+}
