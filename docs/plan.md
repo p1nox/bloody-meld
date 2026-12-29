@@ -108,7 +108,7 @@ was dropped from one side.
 
 **2c. Teach agents to use it.** Done. `bloody-meld agents` prints the instructions, so they always fit the
 installed version. `bloody-meld agents --skill` prints a small skill file that only points there. The
-[README](../README.md#with-a-coding-agent) has a prompt for each. Tools such as
+[README](../README.md#agentic-usage) has a prompt for each. Tools such as
 [agent-browser](https://github.com/vercel-labs/agent-browser) do it the same way. We don't publish it in a
 directory of skills: that would be a second copy to keep up to date.
 
@@ -196,7 +196,8 @@ Not covered: the real window on a Mac, where only drawing without a window is te
 
 Done:
 
-- the [README](../README.md): a picture of a merge, building, using it with Git and with an agent, and the keys;
+- the [README](../README.md): a picture of a merge, the features, using it by hand and with an agent, and building;
+- the [keys and shortcuts](keys.md);
 - the [playground guide](playground.md), which walks through a first merge;
 - [common problems](problems.md), with the messages that the program really prints;
 - [how to contribute](../CONTRIBUTING.md): the tests, how the code is arranged, and what came from Meld.
@@ -209,7 +210,10 @@ First, put the project online:
 
 - Push to GitHub (`p1nox/bloody-meld`). The repository is public already, but empty.
 - Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD. On Linux that is
-  `make check-linux`.
+  `make check-linux`. Show the result as a badge in the README.
+- Give the repository a description, topics, and a preview image for shared links.
+- Add a changelog, a form for reporting bugs, and a security page that says how to report a problem privately.
+- Add a short animation of a conflict being resolved to the README.
 
 Then make it easy to install:
 
