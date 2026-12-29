@@ -42,3 +42,13 @@ test "words and characters" {
     assert next_word("foo  bar", 3) == 8 && prev_word("foo  bar", 5) == 0
     assert next_char("éa", 0) == 2 && prev_char("éa", 2) == 0
 }
+
+test "UTF-16 files are read and written back unchanged" {
+    for bytes in [b"\xFF\xFEh\x00\xE9\x00\r\x00\n\x00\x3D\xD8\x00\xDE", b"\xFE\xFF\x00h\x00\xE9\x00\r\x00\n\xD8\x3D\xDE\x00"] {
+        let t = decode(bytes) ?? Text.empty()
+        assert t.lines == ["hé", "😀"] && t.eol is .CrLf && t.encoding is .Utf16 { big: _, bom: true }
+        assert t.encode() == .Some(bytes.to_vec())
+    }
+    assert decode_as(b"h\x00i\x00", .Utf16 { big: false, bom: false }) is .Some(t) && t.lines == ["hi"]
+    assert decode_as(b"h\x00i", .Utf16 { big: false, bom: false }) is .None && decode_as(b"\xFF", .Utf8) is .None
+}

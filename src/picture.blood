@@ -1,0 +1,74 @@
+/// Pictures side by side, zoomed and moved together.
+namespace meld.picture
+
+pub struct Picture {
+    pub path: str
+    pub w: u64 = 0
+    pub h: u64 = 0
+    /// Emptied once the window has its own copy.
+    pub pixels: Vec<u8> = []
+    pub id: ui.ImageId = ui.ImageId.none()
+    pub problem: str = ""
+}
+
+pub struct Pictures {
+    pub all: Vec<Picture> = []
+    /// Points for each pixel, or 0 to fit the pane.
+    pub zoom: f32 = 0.0
+    /// How far the pictures are moved from the middle.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub same: bool = false
+}
+
+const ENDINGS: [str; 13] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".qoi", ".ppm", ".pgm", ".pbm", ".tga", ".tif", ".tiff"]
+
+pub fn is_picture(path: str) -> bool {
+    let name = std.text.ascii_lower_str(path)
+    for e in ENDINGS { if name.ends_with(e) { return true } }
+    false
+}
+
+pub fn open(paths: [str]) -> Pictures needs { std.sys.Fs } {
+    let out = Pictures { same: true }
+    let first: Vec<u8> = []
+    for i in 0..paths.len {
+        let one = Picture { path: paths[i].clone() }
+        let bytes = std.sys.Fs.read(paths[i]) catch { e => {
+            one.problem = "$e"
+            out.same = false
+            out.all.push(move one)
+            continue
+        } }
+        match (try image.decode(bytes, image.Caps.default())).ok() {
+            .Some(got) => {
+                one.w = got.w.to_u64()
+                one.h = got.h.to_u64()
+                one.pixels = got.pixels.clone()
+            }
+            .None => one.problem = "This isn't a picture that can be shown"
+        }
+        if i == 0 { first = move bytes } else if bytes != first { out.same = false }
+        out.all.push(move one)
+    }
+    out
+}
+
+/// How large to draw a picture in a pane.
+pub fn Pictures.scale(p: Pictures, w: f32, h: f32) -> f32 {
+    if p.zoom > 0.0 { return p.zoom }
+    // One scale for all, so a difference in size can be seen.
+    let s: f32 = 1.0
+    for one in p.all {
+        if one.w == 0 || one.h == 0 { continue }
+        s = std.num.min<f32>(s, std.num.min<f32>(w / one.w.to_f32(), h / one.h.to_f32()))
+    }
+    s
+}
+
+test "pictures share one scale" {
+    let p = Pictures { all: [Picture { path: "a", w: 200, h: 100 }, Picture { path: "b", w: 50, h: 400 }] }
+    assert p.scale(100.0, 100.0) == 0.25 && is_picture("x/Y.PNG") && !is_picture("a.txt")
+    p.zoom = 2.0
+    assert p.scale(100.0, 100.0) == 2.0
+}

@@ -1,0 +1,76 @@
+/// Syntax colours. Blood's lexer reads line by line and carries what a line leaves open, such as
+/// a comment, on to the next.
+namespace meld.highlight
+
+/// A copy of the lexer is kept every this many lines, so drawing can start close to the screen.
+const STEP: u64 = 64
+
+/// The lexers of one pane, one for every `STEP` lines. Empty when there is nothing to colour.
+pub struct Marks { at: Vec<syntax.Lexer> = [] }
+
+/// The lexer's name for the language of a file, from its name or its first line.
+pub fn language(path: str, first: str) -> str {
+    let name = (try std.path.file_name(path)).ok() ?? path.clone()
+    let ext = std.text.ascii_lower_str((try name.rfind(".")).ok().map { move i => name[i + 1..name.len()].clone() } ?? "")
+    if !(syntax.lang_from_name(ext) is .Plain) { return ext }
+    match ext {
+        "pyi" | "pyw" | "gyp" => return "python"
+        "htm" | "html" | "xml" | "svg" | "vue" | "css" | "scss" | "less" | "java" | "cs" | "go" | "scala" | "dart" | "php" | "rb" | "lua" | "pl" | "pm" | "r" | "jl" | "ex" | "exs" | "erl" | "hs" | "ml" | "zig" | "nim" | "groovy" | "gradle" | "proto" | "glsl" | "wgsl" => return "generic"
+        "hh" | "inl" | "ino" | "cu" | "metal" => return "cpp"
+        "ini" | "cfg" | "conf" | "properties" | "desktop" | "service" | "lock" => return "toml"
+        "ipynb" | "webmanifest" | "geojson" => return "json"
+        "zshrc" | "bashrc" | "bash_profile" | "profile" | "mk" | "cmake" => return "sh"
+        _ => {}
+    }
+    match name { "Makefile" | "makefile" | "GNUmakefile" | "Dockerfile" | "Containerfile" | "CMakeLists.txt" => return "sh", _ => {} }
+    if first.starts_with("#!") {
+        if first.contains("python") { return "python" }
+        if first.contains("node") || first.contains("deno") { return "js" }
+        if first.contains("sh") { return "sh" }
+        return "generic"
+    }
+    ""
+}
+
+pub fn Marks.new(language: str, lines: Vec<str>) -> Marks {
+    let m = Marks {}
+    if language.is_empty() { return m }
+    let lexer = syntax.start(language)
+    let out: Vec<syntax.Span> = []
+    for i in 0..lines.len() {
+        if i % STEP == 0 { m.at.push(lexer) }
+        out.clear()
+        syntax.lex_line(mut lexer, lines[i], mut out)
+    }
+    m
+}
+
+/// The coloured parts of lines `first..last`, one list a line.
+pub fn Marks.spans(m: Marks, lines: Vec<str>, first: u64, last: u64) -> Vec<Vec<syntax.Span>> {
+    let all: Vec<Vec<syntax.Span>> = []
+    if first / STEP >= m.at.len() { return [[] for _ in first..last] }
+    let lexer = m.at[first / STEP]
+    for i in first / STEP * STEP..std.num.min<u64>(last, lines.len()) {
+        let out: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, lines[i], mut out)
+        if i >= first { all.push(move out) }
+    }
+    all
+}
+
+test "languages" {
+    assert language("/a/b.py", "") == "py" && language("x.JSX", "") == "jsx" && language("a/Makefile", "") == "sh"
+    assert language("run", "#!/usr/bin/env python3") == "python" && language("notes.txt", "") == "" && language("noext", "") == ""
+}
+
+test "a comment that starts far above still colours the lines on screen" {
+    let lines: Vec<str> = ["x" for _ in 0..200u64]
+    lines[3] = "/* open"
+    lines[150] = "close */ int y;"
+    let m = Marks.new("c", lines)
+    let s = m.spans(lines, 149, 151)
+    assert s.len() == 2 && s[0][0].tone is .Comment && s[1][0].tone is .Comment && s[1][0].end == 8
+    let differs = false
+    for k in s[1] { if k.start > 8 && !(k.tone is .Comment) { differs = true } }
+    assert differs
+}

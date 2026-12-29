@@ -1,0 +1,152 @@
+/// Text filters, which hide parts of the text from a comparison, and file name patterns.
+namespace meld.filters
+
+// ---- File names ----
+
+/// Whether `name` matches one shell pattern: `*`, `?`, `[a-z]`, `[!a]`, `{one,two}` and `\`.
+pub fn glob(pattern: str, name: str) -> bool { step(pattern, name) }
+
+priv fn step(p: str, n: str) -> bool {
+    if p.is_empty() { return n.is_empty() }
+    let c = p.byte(0)
+    if c == '*' {
+        for i in 0..n.len() + 1 { if n.is_char_boundary(i) && step(p[1..p.len()], n[i..n.len()]) { return true } }
+        return false
+    }
+    if c == '{' && (try p.find("}")).ok() is .Some(end) {
+        let choices = p[1..end].clone()
+        for one in choices.split(",") { if step("$one${p[end + 1..p.len()]}", n) { return true } }
+        return false
+    }
+    if n.is_empty() { return false }
+    let next = std.text.next_grapheme(n, 0)
+    let after = n[next..n.len()]
+    if c == '?' { return step(p[1..p.len()], after) }
+    if c == '[' && (try p.find_from("]", 2)).ok() is .Some(end) {
+        let not = p.byte(1) == '!' || p.byte(1) == '^'
+        return in_set(p[if not { 2 } else { 1 }..end], n.byte(0)) != not && step(p[end + 1..p.len()], after)
+    }
+    if c == '\\' && p.len() > 1 { return p.byte(1) == n.byte(0) && step(p[2..p.len()], n[1..n.len()]) }
+    // Whole letters, so that both strings stay valid text.
+    let w = std.text.next_grapheme(p, 0)
+    n.starts_with(p[0..w]) && step(p[w..p.len()], n[w..n.len()])
+}
+
+priv fn in_set(set: str, c: u8) -> bool {
+    let i: u64 = 0
+    while i < set.len() {
+        if i + 2 < set.len() && set.byte(i + 1) == '-' {
+            if c >= set.byte(i) && c <= set.byte(i + 2) { return true }
+            i += 3
+        } else {
+            if c == set.byte(i) { return true }
+            i += 1
+        }
+    }
+    false
+}
+
+/// Whether any filter that is on hides this file name.
+pub fn hides(filters: [meld.prefs.Filter], name: str) -> bool {
+    for f in filters {
+        if !f.on { continue }
+        for p in f.pattern.split(" ") { if !p.is_empty() && glob(p, name) { return true } }
+    }
+    false
+}
+
+// ---- Text ----
+
+/// The text filters that are on, ready to use.
+pub struct Text { rules: Vec<regex.Matcher> = [] }
+
+/// A filter pattern as a program, or `.None` when it isn't a valid regular expression.
+pub fn compile(pattern: str) -> Option<regex.Matcher> {
+    if pattern.is_empty() { return .None }
+    (try regex.Matcher.compile("(?m)$pattern", regex.CompileOptions { budget: .Runtime })).ok()
+}
+
+pub fn Text.new(filters: [meld.prefs.Filter]) -> Text {
+    let t = Text {}
+    for f in filters { if f.on && compile(f.pattern) is .Some(m) { t.rules.push(move m) } }
+    t
+}
+
+pub fn Text.is_empty(t: Text) -> bool { t.rules.is_empty() }
+
+/// `lines` without what the filters match, and what that was. A pattern with groups hides only
+/// the groups, as in Meld. Line breaks always stay, so line N is still line N.
+pub fn Text.apply(t: Text, lines: Vec<str>) -> (Vec<str>, Vec<meld.chunks.Span>) {
+    let all = std.text.join(lines, "\n")
+    let cuts: Vec<(u64, u64)> = []
+    for m in t.rules {
+        for c in m.captures_all(all) {
+            let grouped = false
+            for g in 1..c.len() {
+                if c.get(g) is .Some(s) {
+                    grouped = true
+                    if s.hi > s.lo { cuts.push((s.lo, s.hi)) }
+                }
+            }
+            if !grouped && c.get(0) is .Some(s) && s.hi > s.lo { cuts.push((s.lo, s.hi)) }
+        }
+    }
+    cuts.sort()
+    let out: Vec<str> = []
+    let spans: Vec<meld.chunks.Span> = []
+    let base: u64 = 0
+    let k: u64 = 0
+    for i in 0..lines.len() {
+        let end = base + lines[i].len()
+        let kept = ""
+        let at = base
+        // A cut can run over several lines, so look again at the last one.
+        while k < cuts.len() && cuts[k].1 <= base { k += 1 }
+        let j = k
+        while j < cuts.len() && cuts[j].0 < end {
+            let lo = std.num.max<u64>(cuts[j].0, at)
+            let hi = std.num.min<u64>(cuts[j].1, end)
+            j += 1
+            if hi <= lo { continue }
+            kept.push(all[at..lo])
+            spans.push(meld.chunks.Span { line: i, from: lo - base, to: hi - base })
+            at = hi
+        }
+        kept.push(all[at..end])
+        out.push(move kept)
+        base = end + 1
+    }
+    (move out, move spans)
+}
+
+test "shell patterns" {
+    for (p, n) in [("*.{orig,bak}", "a.bak"), ("#*#", "#x#"), ("[a-c]?", "bz"), ("[!a]*", "é.txt"), ("a\\*", "a*"), ("*~", "x~"), (".#*", ".#x"), ("{a,b}.{c,d}", "b.c")] { assert glob(p, n) }
+    for (p, n) in [("*.{orig,bak}", "a.back"), ("#*#", "#"), ("[a-c]", "d"), ("[!a]", "a"), ("a\\*", "ab"), ("?", ""), ("é", "e")] { assert !glob(p, n) }
+}
+
+test "the default name filters" {
+    let on = meld.prefs.name_filters()
+    for n in ["#x#", ".#x", "a~", "b.orig", ".git", "x.pyc", ".DS_Store", "lib.so"] { assert hides(on, n) }
+    for n in ["#x", "git", "a.py", "x.origin", "so", "Makefile", "photo.png"] { assert !hides(on, n) }
+}
+
+priv fn only(k: u64) -> Text {
+    let all = meld.prefs.text_filters()
+    all[k].on = true
+    Text.new(all)
+}
+
+test "every default text filter compiles" {
+    for f in meld.prefs.text_filters() { assert compile(f.pattern) is .Some(_) }
+    assert compile("(") is .None
+}
+
+test "text filters hide what they match and keep the lines" {
+    let (c, cut) = only(1).apply(["a // x", "b", "// y"])
+    assert c == ["a ", "b", ""] && cut == [meld.chunks.Span { line: 0, from: 2, to: 6 }, meld.chunks.Span { line: 2, from: 0, to: 4 }]
+    // Only the group goes, as in Meld.
+    assert only(0).apply(["$$Id: 12$$ x"]).0 == ["$$Id$$ x"]
+    assert only(3).apply([" a b\t"]).0 == ["ab"] && only(4).apply(["  a b "]).0 == ["a b "] && only(5).apply(["  a b "]).0 == ["  a b"]
+    let two = Text.new([meld.prefs.Filter { name: "", on: true, pattern: "x[\\s\\S]*y" }])
+    assert two.apply(["a x", "mid", "y b"]).0 == ["a ", "", " b"]
+}

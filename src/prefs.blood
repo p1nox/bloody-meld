@@ -1,0 +1,277 @@
+/// Everything the user can choose, kept in a file between runs.
+namespace meld.prefs
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Theme { System, Light, Dark }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Wrap { Off, Word, Letter }
+
+/// A named filter the user can switch on and off: a regular expression for text, or shell
+/// patterns separated by spaces for file names.
+@derive(Eq, Show, std.Json)
+pub struct Filter { pub name: str, pub on: bool, pub pattern: str }
+
+/// How file panes look and behave.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Look {
+    pub tab_width: u64 = 8
+    pub spaces_for_tabs: bool = false
+    pub wrap: Wrap = .Off
+    pub syntax: bool = true
+    pub line_numbers: bool = true
+    pub current_line: bool = true
+    pub show_spaces: bool = false
+    pub map: bool = true
+}
+
+/// How folders are compared and shown.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Folders {
+    /// Go by size and date, without reading the files.
+    pub shallow: bool = false
+    /// How far apart two dates may be, in nanoseconds. -1 ignores dates.
+    pub precision_ns: i64 = 100
+    pub ignore_links: bool = false
+    /// Text filters and "ignore blank lines" also decide whether two files are the same.
+    pub filter_text: bool = false
+    pub ignore_case: bool = false
+    /// The same accented letter can be written in two ways. macOS and Linux often disagree.
+    pub normalize: bool = false
+    pub size: bool = true
+    pub date: bool = true
+    pub permissions: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Git {
+    pub local_on_left: bool = false
+    /// Local, merged, remote instead of remote, merged, local.
+    pub local_first: bool = false
+    pub margin: u64 = 72
+    pub show_margin: bool = true
+    pub break_lines: bool = false
+    pub modified: bool = true
+    pub normal: bool = false
+    pub untracked: bool = true
+    pub ignored: bool = false
+    pub flat: bool = true
+    pub console: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Prefs {
+    pub theme: Theme = .System
+    /// A font family's name; empty for the system's own monospace font.
+    pub font: str = ""
+    pub font_size: f32 = 13.0
+    pub look: Look = Look {}
+    pub ignore_blank: bool = false
+    /// A command with `{file}` and `{line}`; empty for the system's default program.
+    pub editor: str = ""
+    /// Encodings to try before Latin-1, separated by spaces.
+    pub encodings: str = ""
+    pub text_filters: Vec<Filter> = text_filters()
+    pub name_filters: Vec<Filter> = name_filters()
+    pub folders: Folders = Folders {}
+    pub git: Git = Git {}
+    pub width: f32 = 1280.0
+    pub height: f32 = 820.0
+}
+
+/// Meld's own lists.
+pub fn text_filters() -> Vec<Filter> {
+    [
+        Filter { name: "CVS/SVN keywords", on: false, pattern: "\\$\\w+(:[^\\n$]+)?\\$" }
+        Filter { name: "C++ comments", on: false, pattern: "//.*" }
+        Filter { name: "C comments", on: false, pattern: "/\\*.*?\\*/" }
+        Filter { name: "All spaces", on: false, pattern: "[ \\t\\r\\f\\v]*" }
+        Filter { name: "Leading spaces", on: false, pattern: "^[ \\t\\r\\f\\v]*" }
+        Filter { name: "Trailing spaces", on: false, pattern: "[ \\t\\r\\f\\v]*$" }
+        Filter { name: "Script comments", on: false, pattern: "#.*" }
+    ]
+}
+
+pub fn name_filters() -> Vec<Filter> {
+    [
+        Filter { name: "Backups", on: true, pattern: "#*# .#* ~* *~ *.{orig,bak,swp}" }
+        Filter { name: "System files", on: true, pattern: ".DS_Store ._* .Spotlight-V100 .Trashes Thumbs.db Desktop.ini" }
+        Filter { name: "Version control", on: true, pattern: "_MTN .bzr .svn .hg .fslckout _FOSSIL_ .fos CVS _darcs .git .osc" }
+        Filter { name: "Binaries", on: true, pattern: "*.{pyc,a,obj,o,so,la,lib,dll,exe}" }
+        Filter { name: "Media", on: false, pattern: "*.{jxl,jpg,jpeg,gif,png,avif,webp,heif,heic,bmp,tif,tiff,raw,dng,cr2,wav,wave,mp3,ogg,oga,vorbis,spx,opus,flac,ac3,aac,aif,aiff,aifc,alac,m4a,3gp,wma,aup,aup3,avi,mov,mpg,mpeg,mp4,m4v,webm,ogv,flv,xcf,xpm,ora,kra,psd,psp}" }
+    ]
+}
+
+/// Everything that is either on or off.
+@derive(Copy, Eq, Show)
+pub enum Flag {
+    Syntax, LineNumbers, CurrentLine, Spaces, Map, SpacesForTabs
+    Shallow, IgnoreLinks, FilterFiles, NameCase, Accents, SizeColumn, DateColumn, ModeColumn
+    GitModified, GitNormal, GitUntracked, GitIgnored, GitFlat, GitConsole, LocalLeft, LocalFirst, Margin, BreakLines
+}
+
+/// Turns a switch and returns what it was.
+priv fn turn(mut b: bool) -> bool {
+    b = !b
+    !b
+}
+
+priv fn switch(mut l: Look, mut d: Folders, mut g: Git, f: Flag) -> bool {
+    match f {
+        .Syntax => turn(mut l.syntax), .LineNumbers => turn(mut l.line_numbers), .CurrentLine => turn(mut l.current_line)
+        .Spaces => turn(mut l.show_spaces), .Map => turn(mut l.map), .SpacesForTabs => turn(mut l.spaces_for_tabs)
+        .Shallow => turn(mut d.shallow), .IgnoreLinks => turn(mut d.ignore_links), .FilterFiles => turn(mut d.filter_text)
+        .NameCase => turn(mut d.ignore_case), .Accents => turn(mut d.normalize)
+        .SizeColumn => turn(mut d.size), .DateColumn => turn(mut d.date), .ModeColumn => turn(mut d.permissions)
+        .GitModified => turn(mut g.modified), .GitNormal => turn(mut g.normal), .GitUntracked => turn(mut g.untracked)
+        .GitIgnored => turn(mut g.ignored), .GitFlat => turn(mut g.flat), .GitConsole => turn(mut g.console)
+        .LocalLeft => turn(mut g.local_on_left), .LocalFirst => turn(mut g.local_first)
+        .Margin => turn(mut g.show_margin), .BreakLines => turn(mut g.break_lines)
+    }
+}
+
+pub fn Prefs.on(p: Prefs, f: Flag) -> bool {
+    let (l, d, g) = (p.look, p.folders, p.git)
+    switch(mut l, mut d, mut g, f)
+}
+
+pub fn Prefs.flip(mut p: Prefs, f: Flag) {
+    let (l, d, g) = (p.look, p.folders, p.git)
+    let _ = switch(mut l, mut d, mut g, f)
+    p.look = l
+    p.folders = d
+    p.git = g
+}
+
+// ---- Files ----
+
+/// Where settings live: `$XDG_CONFIG_HOME/bloody-meld`, or `~/.config/bloody-meld`.
+pub fn folder() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(x) && x.starts_with("/") { return .Some("$x/bloody-meld") }
+    std.sys.home_dir().map { move h => "$h/.config/bloody-meld" }
+}
+
+/// Reads the settings, and says what was wrong with a file it couldn't use. That file is moved
+/// aside rather than lost.
+pub fn load() -> (Prefs, str) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return (Prefs {}, "") }
+    let path = "$dir/settings.json"
+    let text = std.sys.Fs.read_text(path) catch { _ => return (Prefs {}, "") }
+    let p = std.json.decode<Prefs>(text) catch {
+        _ => {
+            let _ = try std.sys.Fs.rename(path, "$path.broken")
+            return (Prefs {}, "The settings couldn't be read. They are now in $path.broken")
+        }
+    }
+    p.tidy()
+    (move p, "")
+}
+
+/// Keeps numbers from an edited file within what the window can draw.
+pub fn Prefs.tidy(mut p: Prefs) {
+    p.font_size = std.num.clamp<f32>(p.font_size, 7.0, 32.0)
+    p.look.tab_width = std.num.clamp<u64>(p.look.tab_width, 1, 24)
+    p.git.margin = std.num.clamp<u64>(p.git.margin, 20, 400)
+    p.width = std.num.clamp<f32>(p.width, 980.0, 6000.0)
+    p.height = std.num.clamp<f32>(p.height, 420.0, 4000.0)
+}
+
+/// Writes the settings and returns what went wrong, empty when nothing did.
+pub fn Prefs.save(p: Prefs) -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return "There is no home folder to keep the settings in" }
+    let text = std.json.encode(p)
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/settings.json", std.bytes.of_str(std.json.format_pretty(text) ?? text))?
+        ""
+    } catch { e => "Couldn't save the settings: $e" }
+}
+
+// ---- Recent comparisons ----
+
+const RECENT: u64 = 12
+
+/// Earlier comparisons, latest first.
+pub fn recent() -> Vec<Vec<str>> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return [] }
+    let text = std.sys.Fs.read_text("$dir/recent.json") catch { _ => return [] }
+    std.json.decode<Vec<Vec<str>>>(text) ?? []
+}
+
+pub fn remember(paths: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let all: Vec<Vec<str>> = [paths.clone()]
+    for r in recent() { if r != paths && all.len() < RECENT { all.push(r.clone()) } }
+    keep(dir, "recent.json", std.json.encode(all))
+}
+
+/// Losing one of these lists is not worth an error message.
+priv fn keep(dir: str, name: str, text: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let _ = try std.sys.Fs.write_atomic("$dir/$name", std.bytes.of_str(text))
+}
+
+/// Earlier commit messages, latest first.
+pub fn messages() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return [] }
+    let text = std.sys.Fs.read_text("$dir/messages.json") catch { _ => return [] }
+    std.json.decode<Vec<str>>(text) ?? []
+}
+
+pub fn remember_message(text: str) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let all: Vec<str> = [text.clone()]
+    for m in messages() { if m != text && all.len() < RECENT { all.push(m.clone()) } }
+    keep(dir, "messages.json", std.json.encode(all))
+}
+
+/// The paths in one of Meld's saved comparisons, a `.meldcmp` file.
+pub fn read_meldcmp(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if !line.starts_with("uris=") { continue }
+        let uris = line[5..line.len()].clone()
+        for uri in uris.split(";") {
+            let u = uri.trim().clone()
+            if u.is_empty() { continue }
+            out.push(if u.starts_with("file://") { unescape(u[7..u.len()].clone()) } else { move u })
+        }
+    }
+    out
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+priv fn unescape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && hex(s.byte(i + 1)) is .Some(a) && hex(s.byte(i + 2)) is .Some(b) {
+            out.push_byte(a * 16 + b)
+            i += 3
+        } else {
+            out.push_byte(s.byte(i))
+            i += 1
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+test "settings survive a round trip, and older files keep their defaults" {
+    let p = Prefs { font: "Menlo", theme: .Dark }
+    p.look.wrap = .Word
+    p.flip(.GitFlat)
+    assert !p.git.flat && !p.on(.GitFlat) && p.on(.Syntax)
+    p.text_filters[2].on = true
+    assert std.json.decode<Prefs>(std.json.encode(p))? == p
+    let old = std.json.decode<Prefs>("{\"font_size\": 900, \"look\": {\"tab_width\": 4}, \"gone\": 1}")?
+    old.tidy()
+    assert old.font_size == 32.0 && old.look.tab_width == 4 && old.look.syntax && old.name_filters.len() == 5
+}
+
+test "Meld's saved comparisons" {
+    assert read_meldcmp("[Comparison]\ntype=File\nuris=file:///tmp/a%20b;file:///tmp/c%3B;\n") == ["/tmp/a b", "/tmp/c;"]
+    assert read_meldcmp("nothing").is_empty()
+}

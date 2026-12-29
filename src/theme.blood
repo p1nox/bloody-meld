@@ -2,6 +2,8 @@
 namespace meld.theme
 
 pub struct Palette {
+    /// The font of the code.
+    pub code: u8 = ui.FACE_MONO
     pub ui: ui.Theme
     pub kit: ui.tokens.Theme
     pub gutter: ui.Color
@@ -47,4 +49,22 @@ pub fn palette(dark: bool) -> Palette {
             new_ink: rgb(0x207000), changed_ink: rgb(0x004fb0), error_ink: rgb(0xb01815)
         }
     }
+}
+
+/// The colour of a piece of code.
+pub fn Palette.tone(p: Palette, t: syntax.Tone) -> ui.Color {
+    let dark = p.kit is .Dark
+    let c: u32 = match t {
+        .Keyword => if dark { 0xff9d6b } else { 0xa62c00 }
+        .StringLit => if dark { 0x9fd27c } else { 0x2c6b13 }
+        .Comment => if dark { 0x9097a3 } else { 0x656d78 }
+        .Number | .Constant => if dark { 0xd7a6ff } else { 0x7a2fb8 }
+        .Type => if dark { 0x7fd4d9 } else { 0x0b6470 }
+        .Function => if dark { 0x8cbcff } else { 0x1d4fa8 }
+        .Property | .Info => if dark { 0xe3c57c } else { 0x7a5200 }
+        .Addition => return p.new_ink
+        .Deletion => return p.error_ink
+        _ => return p.ui.text
+    }
+    rgb(c)
 }

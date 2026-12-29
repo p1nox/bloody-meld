@@ -4,8 +4,14 @@ namespace meld.buffer
 @derive(Copy, Eq, Show)
 pub enum Eol { Lf, CrLf, Cr }
 
+/// How a file spells its characters. `Other` is one of `OTHERS`, converted by the `iconv` program.
 @derive(Copy, Eq, Show)
-pub enum Encoding { Utf8, Utf8Bom, Latin1 }
+pub enum Encoding { Utf8, Utf8Bom, Latin1, Utf16 { big: bool, bom: bool }, Other { ix: u64 } }
+
+pub const OTHERS: [str; 14] = [
+    "WINDOWS-1252", "WINDOWS-1251", "WINDOWS-1250", "ISO-8859-2", "ISO-8859-5", "ISO-8859-7", "ISO-8859-15"
+    "KOI8-R", "MACINTOSH", "SHIFT_JIS", "EUC-JP", "GB18030", "BIG5", "EUC-KR"
+]
 
 /// `lines` always has at least one entry; a file that ends in a newline has an empty last line.
 pub struct Text { pub lines: Vec<str>, pub eol: Eol = .Lf, pub encoding: Encoding = .Utf8 }
@@ -25,12 +31,21 @@ pub fn Eol.name(e: Eol) -> str {
 }
 
 pub fn Encoding.name(e: Encoding) -> str {
-    match e { .Utf8 => "UTF-8", .Utf8Bom => "UTF-8 BOM", .Latin1 => "Latin-1" }
+    match e {
+        .Utf8 => "UTF-8"
+        .Utf8Bom => "UTF-8 BOM"
+        .Latin1 => "Latin-1"
+        .Utf16 { big, bom: _ } => if big { "UTF-16 BE" } else { "UTF-16 LE" }
+        .Other { ix } => OTHERS[ix].clone()
+    }
 }
 
 /// Splits a file into lines, or `.None` for a binary file. A file that mixes line endings is
 /// split at `\n` only and keeps its `\r`s in the text, so saving never rewrites them.
 pub fn decode(bytes: [u8]) -> Option<Text> {
+    if bytes.len() >= 2 && ((bytes[0] == 0xFFu8 && bytes[1] == 0xFEu8) || (bytes[0] == 0xFEu8 && bytes[1] == 0xFFu8)) {
+        return decode_as(bytes, .Utf16 { big: bytes[0] == 0xFEu8, bom: true })
+    }
     if std.bytes.find_byte_opt(bytes, 0) is .Some(_) { return .None }
     let bom = bytes.len() >= 3 && bytes[0] == 0xEFu8 && bytes[1] == 0xBBu8 && bytes[2] == 0xBFu8
     let body = if bom { bytes[3..bytes.len()] } else { bytes }
@@ -41,6 +56,33 @@ pub fn decode(bytes: [u8]) -> Option<Text> {
             latin1_to_str(bytes)
         }
     }
+    .Some(split(text, encoding))
+}
+
+/// Reads bytes as one given encoding, or `.None` when they aren't valid in it. For `.Other` the
+/// bytes must already be converted to UTF-8.
+pub fn decode_as(bytes: [u8], encoding: Encoding) -> Option<Text> {
+    let text = match encoding {
+        .Latin1 => latin1_to_str(bytes)
+        .Utf16 { big, bom } => {
+            let skip: u64 = if bom { 2 } else { 0 }
+            if bytes.len() < skip || bytes.len() % 2 != 0 { return .None }
+            let units: Vec<u16> = []
+            for i in skip / 2..bytes.len() / 2 {
+                let a = bytes[i * 2].to_u16()
+                let b = bytes[i * 2 + 1].to_u16()
+                units.push(if big { a * 256 + b } else { b * 256 + a })
+            }
+            std.utf16.utf16_to_utf8_strict(units) catch { _ => return .None }
+        }
+        .Utf8Bom if bytes.len() < 3 => return .None
+        .Utf8Bom => std.text.from_utf8_slice(bytes[3..bytes.len()]) catch { _ => return .None }
+        _ => std.text.from_utf8_slice(bytes) catch { _ => return .None }
+    }
+    .Some(split(text, encoding))
+}
+
+priv fn split(text: str, encoding: Encoding) -> Text {
     let crlf: u64 = 0
     let lf: u64 = 0
     let cr: u64 = 0
@@ -50,12 +92,19 @@ pub fn decode(bytes: [u8]) -> Option<Text> {
         if c == '\r' && (i + 1 == text.len() || text.byte(i + 1) != '\n') { cr += 1 }
     }
     let eol: Eol = if crlf > 0 && lf == 0 && cr == 0 { .CrLf } else if cr > 0 && lf == 0 && crlf == 0 { .Cr } else { .Lf }
-    .Some(Text { lines: text.split(eol.text()), eol, encoding })
+    Text { lines: text.split(eol.text()), eol, encoding }
 }
 
-/// The file's bytes, or `.None` when the text has a character its encoding can't hold.
+/// The file's bytes (in UTF-8 for `.Other`, which still has to be converted), or `.None` when the text has a character its encoding can't hold.
 pub fn Text.encode(t: Text) -> Option<Vec<u8>> {
     let out = std.bytes.Bytes.new()
+    if t.encoding is .Utf16 { big, bom } {
+        if bom { out.push_bytes(if big { b"\xFE\xFF" } else { b"\xFF\xFE" }) }
+        for u in std.utf16.utf8_to_utf16(std.text.join(t.lines, t.eol.text())) {
+            if big { out.push_u16_be(u) } else { out.push_u16_le(u) }
+        }
+        return .Some(std.bytes.Bytes.into_vec(move out))
+    }
     if t.encoding is .Utf8Bom { out.push_bytes(b"\xEF\xBB\xBF") }
     let eol = t.eol.text()
     for i in 0..t.lines.len() {
@@ -175,4 +224,22 @@ pub fn splice(mut lines: Vec<str>, at: u64, count: u64, with: [str]) -> Vec<str>
     if at >= i { for w in with { out.push(w.clone()) } }
     lines = move out
     gone
+}
+
+/// Converts bytes from one encoding to another with the system's `iconv`, or `.None` when they don't fit.
+pub fn iconv(bytes: [u8], from: str, to: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    // A folder only this user can read, as the text may be private.
+    let dir = std.r#test.TempDir.with_prefix("bloody-meld") catch { _ => return .None }
+    defer dir.close_quiet()
+    let path = "${dir.path()}/text"
+    (try std.sys.Fs.write(path, bytes.to_vec())).ok()?
+    let argv: Vec<std.bytes.Bytes> = []
+    for a in ["iconv", "-f", from.clone(), "-t", to.clone(), move path] {
+        let b = std.bytes.Bytes.new()
+        b.push_str(a)
+        argv.push(move b)
+    }
+    let ran = std.sys.run_bytes_batch([std.sys.RawCommand.new(move argv)], 1) catch { _ => return .None }
+    if !(ran[0].status is .Code { code: 0 }) || ran[0].truncated || ran[0].spawn is .Some(_) { return .None }
+    .Some(ran[0].stdout.clone())
 }
