@@ -616,10 +616,14 @@ priv fn DirDiff.copy_one(d: DirDiff, node: u64, from: u64, to: u64) -> str needs
         // A link is copied as a link. A file goes into what a link on the other side leads to.
         let link = std.sys.Fs.lstat(src)?.kind is .Symlink
         let real = if !link && std.sys.Fs.exists(dst)? { std.sys.Fs.resolve(dst)? } else { dst.clone() }
-        // Next to it first, so a copy that fails half way leaves the old file.
-        let part = "$real.bloody-meld-part"
+        // Next to it first, so a copy that fails half way leaves the old file. In a new folder, as a link
+        // with a name that can be guessed would send the copy somewhere else.
+        let dir = std.r#test.TempDir.new_in(std.sys.Fs.resolve((try std.path.parent(real)).ok() ?? ".")?, "bloody-meld")?
+        defer dir.close_quiet()
+        // Under its own name, which is what an error shows.
+        let part = std.path.join(dir.path(), (try std.path.file_name(real)).ok() ?? "part")
         let problem = run("cp", ["-RpP", "--", src.clone(), part.clone()])
-        if problem.is_empty() { std.sys.Fs.rename(part, real)? } else { let _ = try std.sys.Fs.remove(part) }
+        if problem.is_empty() { std.sys.Fs.rename(part, real)? }
         problem
     } catch { e => "$e" }
 }

@@ -121,6 +121,32 @@ test "copying asks about files that aren't listed, keeps links and dates, and ne
     }
 }
 
+test "a link planted next to the target isn't written through" {
+    provide { std.sys.Host } {
+        let top = fresh("planted")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/f", "copied")?
+        write("$top/b/other", "1")?
+        write("$top/outside", "mine")?
+        assert run("ln", ["-s", "../outside", "$top/b/f.bloody-meld-part"]) == ""
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        finish(mut d)
+        d.transfer([n for n in 0..d.nodes.len() if d.nodes[n].path == "f"], 0, 1)
+        assert std.sys.Fs.read_text("$top/outside")? == "mine"
+        assert std.sys.Fs.read_text("$top/b/f")? == "copied" && std.sys.Fs.lstat("$top/b/f")?.kind is .File
+        // A file can't replace a folder, and the message says which file it was.
+        write("$top/a/both", "file")?
+        write("$top/b/both/x", "folder")?
+        d.rescan()
+        finish(mut d)
+        d.transfer([n for n in 0..d.nodes.len() if d.nodes[n].path == "both"], 0, 1)
+        assert d.message.starts_with("Couldn't copy: ") && d.message.contains("/both") && std.sys.Fs.exists("$top/b/both/x")?
+        // Nothing is left behind.
+        assert std.sys.Fs.list_lossless("$top/b")?.entries.len() == 4
+    }
+}
+
 test "folders that can't be read aren't called the same, and new files show without their folder" {
     provide { std.sys.Host } {
         let top = fresh("unread")?

@@ -92,7 +92,7 @@ pub struct Prefs {
     pub font_size: f32 = 13.0
     pub look: Look = Look {}
     pub ignore_blank: bool = false
-    /// A command with `{file}` and `{line}`; empty for the system's default program.
+    /// A command with `{file}` and `{line}`; empty for the system's own choice.
     pub editor: str = ""
     /// Encodings to try before Latin-1, separated by spaces.
     pub encodings: str = ""

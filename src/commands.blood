@@ -511,6 +511,14 @@ pub fn editor_words(command: str, file: str, line: u64) -> Vec<str> {
     out
 }
 
+/// The words that show a file without an editor of the user's choice. On a Mac a plain `open` runs
+/// scripts and apps, so text goes to the text editor and a folder, which an app is too, to the Finder.
+priv fn opener_words(mac: bool, file: str, folder: bool) -> Vec<str> {
+    if !mac { return ["xdg-open", file.clone()] }
+    if folder { return ["/usr/bin/open", "-R", file.clone()] }
+    if meld.picture.is_picture(file) { ["/usr/bin/open", file.clone()] } else { ["/usr/bin/open", "-t", file.clone()] }
+}
+
 priv fn App.outside(mut a: App, c: Cmd) needs { std.sys.Fs, std.sys.Process } {
     let .Some(at) = a.subject() else {
         let _ = a.refuse("There is no file here")
@@ -522,11 +530,13 @@ priv fn App.outside(mut a: App, c: Cmd) needs { std.sys.Fs, std.sys.Process } {
         a.copied = .Some(move full)
         return
     }
-    let opener = if on_mac() { "/usr/bin/open" } else { "xdg-open" }
     let words: Vec<str> = if c is .OpenFolder {
-        if on_mac() { [opener, "-R", full] } else { [opener, (try std.path.parent(full)).ok() ?? "/"] }
+        if on_mac() { ["/usr/bin/open", "-R", full] } else { ["xdg-open", (try std.path.parent(full)).ok() ?? "/"] }
+    } else if a.prefs.editor.trim().is_empty() {
+        let folder = (try std.sys.Fs.stat(full)).ok().map { move s => s.kind is .Dir } ?? false
+        opener_words(on_mac(), full, folder)
     } else {
-        if a.prefs.editor.trim().is_empty() { [opener, full] } else { editor_words(a.prefs.editor, full, line) }
+        editor_words(a.prefs.editor, full, line)
     }
     a.start(move words)
 }
@@ -901,4 +911,10 @@ test "commands for other programs" {
     assert editor_words("code -g {file}:{line}", "/a b", 7) == ["code", "-g", "/a b:7"]
     assert editor_words(" vim ", "/a", 1) == ["vim", "/a"] && editor_words("", "/a", 1).is_empty()
     assert !keys_of(.Save).is_empty() && keys_of(.MergeAll) == ""
+}
+
+test "opening a file on a Mac never runs it" {
+    for file in ["/a/configure", "/a/run.command", "/a/b.txt"] { assert opener_words(true, file, false) == ["/usr/bin/open", "-t", file.clone()] }
+    for app in ["/a/X.app", "/a/x.png"] { assert opener_words(true, app, true) == ["/usr/bin/open", "-R", app.clone()] }
+    assert opener_words(true, "/a/x.png", false) == ["/usr/bin/open", "/a/x.png"] && opener_words(false, "/a/b", false) == ["xdg-open", "/a/b"]
 }
