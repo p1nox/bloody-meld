@@ -19,7 +19,7 @@ commit signing and line-ending settings don't apply inside the playground.
    (`main`) on the right, and the **Result** in the middle. The result starts from the version that both
    sides changed.
 3. Click an arrow to bring a change into the middle, or type there.
-   [Ctrl+K and Ctrl+J](../README.md#keys) go to the next and previous conflict.
+   [Ctrl+K and Ctrl+J](keys.md#changes) go to the next and previous conflict.
 4. Save with Ctrl+S (⌘S) and close the tab with Ctrl+W (⌘W). It asks whether to mark the conflict as
    resolved.
 5. When every file is done, press **Commit staged files**.
@@ -28,7 +28,7 @@ commit signing and line-ending settings don't apply inside the playground.
 some conflicts can't be resolved well without them.
 
 To see how an agent does, start it in this folder with [the prompt from the
-README](../README.md#with-a-coding-agent), and compare its result with the table below.
+README](../README.md#let-an-agent-resolve-conflicts), and compare its result with the table below.
 
 To undo everything, run `git merge --abort`. To start again, delete the folder and make a new playground.
 

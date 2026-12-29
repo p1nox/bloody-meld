@@ -101,7 +101,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
   with that name.
 - **Pictures in a Git conflict** open side by side. To choose one, use `git checkout --ours` or `--theirs`.
 - **Other defaults.** Line numbers, the current line and untracked files are shown from the start.
-- **Some keys differ.** The list is under F1.
+- **Some keys differ.** They are all in [keys and shortcuts](keys.md), and under F1.
 - **Quitting** asks about unsaved files, but not whether a saved merge is resolved. Closing its tab does.
 - **Two open windows** share one settings file, and the last change wins.
 - **Fonts must be fixed-width.** With any other font the usual one is used, and Preferences says so.
