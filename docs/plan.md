@@ -2,6 +2,18 @@
 
 Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the order to do them.
 
+## Progress
+
+| Step | Status | What is left |
+|---|---|---|
+| [1. Catch up with Meld](#1-catch-up-with-meld) | Done | Three things, [for later](#8-later) |
+| [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
+| [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Mostly done | The main loop, colours and marks, and the Linux container |
+| [4. Documentation](#4-documentation) | Started | A screenshot, common problems, and how to contribute |
+| [5. Release it, with Homebrew](#5-release-it-with-homebrew) | Not started | Everything, starting with the push to GitHub |
+| [6. A website](#6-a-website) | Not started | Needs step 5 |
+| [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
+
 ## Where we are
 
 | Question | Answer today |
