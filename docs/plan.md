@@ -8,8 +8,8 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 |---|---|---|
 | [1. Catch up with Meld](#1-catch-up-with-meld) | Done | Three things, [for later](#8-later) |
 | [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
-| [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Mostly done | The main loop, colours and marks, and the Linux container |
-| [4. Documentation](#4-documentation) | Started | A screenshot, common problems, and how to contribute |
+| [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
+| [4. Documentation](#4-documentation) | Done | How to install with brew, after step 5 |
 | [5. Release it, with Homebrew](#5-release-it-with-homebrew) | Not started | Everything, starting with the push to GitHub |
 | [6. A website](#6-a-website) | Not started | Needs step 5 |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
@@ -19,10 +19,10 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Question | Answer today |
 |---|---|
 | macOS | Builds and passes all tests on Apple silicon. Needs macOS 15 or newer. Intel Macs are untested. |
-| Linux | Builds, passes all tests and works in a real window on ARM with X11. Wayland and Intel/AMD are untested. |
+| Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 132 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 134 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -184,28 +184,32 @@ Done:
   pictures and works the same on both systems.
 - **Conflicts Git can't show as three texts**, such as edited against deleted, and renames.
 
-Still missing:
+- **Colours and marks:** each kind of change, the words that differ, the current line, the selection, and what was found.
+- **The program itself.** `make check` also runs the commands that work without a window.
+- **A real window, on Linux.** `make check-linux` builds the project in a container and uses it with real keys: the
+  clipboard, files that change on disk, the system's dark setting, the dialog for files, resolving, committing and
+  pushing with Git, and `git mergetool`.
 
-1. **The main loop** in `main.blood`: the clipboard, the timers, and `bloody-meld help`.
-2. **Colours and marks**, such as the current line and the selection. The text says nothing about them.
-3. **The Linux container** with all the version control programs, which tries the real window. It isn't in the
-   project yet, and [step 5](#5-release-it-with-homebrew) needs it.
+Not covered: the real window on a Mac, where only drawing without a window is tested, and Wayland.
 
 ## 4. Documentation
 
-The README covers building, using it with Git, and the keys, and the [playground guide](playground.md)
-walks through a first merge. Still missing:
+Done:
 
-- a screenshot at the top, and how to install with brew (after step 5);
-- common problems, such as the app not opening on Linux because a graphics driver is missing;
-- how to contribute: how the code is organised, how to run the tests, and what came from Meld.
+- the [README](../README.md): a picture of a merge, building, using it with Git and with an agent, and the keys;
+- the [playground guide](playground.md), which walks through a first merge;
+- [common problems](problems.md), with the messages that the program really prints;
+- [how to contribute](../CONTRIBUTING.md): the tests, how the code is arranged, and what came from Meld.
+
+Still missing: how to install with brew, after step 5.
 
 ## 5. Release it, with Homebrew
 
 First, put the project online:
 
 - Push to GitHub (`p1nox/bloody-meld`). The repository is public already, but empty.
-- Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD.
+- Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD. On Linux that is
+  `make check-linux`.
 
 Then make it easy to install:
 

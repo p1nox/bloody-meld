@@ -14,6 +14,13 @@
 <img src="assets/icons/blood.svg" height="16" alt=""> [Blood](https://github.com/anomalyco/blood) as one
 self-contained native program, with no Python or GTK.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/merge-dark.png">
+    <img src="docs/images/merge-light.png" width="900" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
+  </picture>
+</p>
+
 This is an alpha, version 0.0.1. Expect rough edges, and keep your work in version control.
 
 - Compare two or three files side by side, edit them in place, and push changes across with a click.
@@ -37,6 +44,8 @@ make install    # copies it to ~/.local/bin (change with PREFIX=/usr/local);
 make app        # macOS only: builds "build/Bloody Meld.app"
 make check      # type-checks and runs the tests
 ```
+
+If something goes wrong, see the [common problems](docs/problems.md).
 
 **macOS** needs version 15 or newer, and the Xcode Command Line Tools, 16.3 or newer.
 
@@ -152,7 +161,8 @@ can see the resemblance in the logo, and the name was too cool not to own ðŸ‘¹ ð
 - **From Meld:** dropping files on the window, translations, and remembering a maximised window.
 
 The [checklist](docs/parity.md) compares every feature with Meld's. The [design notes](docs/design.md)
-explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next.
+explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next. To help, start with
+[contributing](CONTRIBUTING.md).
 
 ## Licence
 

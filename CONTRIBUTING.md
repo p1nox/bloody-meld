@@ -1,0 +1,56 @@
+# Contributing
+
+Bugs, ideas and changes are welcome. The [plan](docs/plan.md) says what comes next, and the
+[checklist](docs/parity.md) what Meld does that we don't. For something big, open an issue first.
+
+## Build and test
+
+[The README](README.md#build) says what you need to build it.
+
+| Command | What it does | When |
+|---|---|---|
+| `make check` | Checks the types, runs the tests, and tries the commands of the program | Before every change you send |
+| `make check-linux` | The same on Linux in a container, then uses a real window. It needs Docker, 2 GB of free space for it, and a few minutes | When you change `main.blood`, `native/`, or something about Linux |
+| `python3 tests/breaks.py` | Breaks copies of the code and lists the breaks that no test notices. It takes several minutes | To find what isn't tested |
+
+Run one test, or a group, with `blood test -k 'part of its name'`. When `make check-linux` finds a problem in the window, there is
+a picture of it in `build/linux`.
+
+## How it is arranged
+
+Every file in `src`, apart from the tests, starts with a line that says what it is for. From the bottom up:
+
+| Files | What they do |
+|---|---|
+| `buffer`, `chunks`, `filters`, `accents`, `highlight` | Text: lines, differences, merging, what to ignore, and colours |
+| `filediff`, `dirdiff`, `vc`, `picture` | What a tab holds: a comparison of files, folders or pictures, or a working copy |
+| `app`, `commands` | The state of the window, what each command does, its keys and its menus |
+| `fileview`, `view`, `panels`, `list`, `theme` | Drawing. They read the state and send messages, and never change files |
+| `main`, `native/mac.m` | The loop around it: the clipboard, timers, dialogs, and the programs it starts |
+| `cli`, `conflicts`, `agents`, `playground` | The commands that work without a window |
+| `prefs` | What is kept between runs |
+
+A key or a click becomes a message. `App.on` deals with it, and then the window is drawn again from the state. So most
+things can be tested without a screen.
+
+## Writing tests
+
+- Tests of one function sit next to it. Longer ones are in `src/*_tests.blood`.
+- `rig(paths)` in `window_tests.blood` opens a window that isn't on the screen. Use it with real clicks and keys:
+  `r.click(x, y)`, `r.press(.Save)`.
+- `drawn(r)` gives what the window says, a row at a time, and `painted(r, colour)` where a colour is. There are no
+  saved pictures to keep up to date.
+- What needs a real window goes in `tests/linux/window.sh`. Check its effect, such as a saved file or a commit.
+- Make files in `fresh()`, a new temporary folder, and remove it with `defer`.
+
+When you fix a bug, add a test that fails without the fix. Anything that saves, replaces or removes files needs one.
+
+## What came from Meld
+
+The rules for three-way merging in `chunks.blood` are ported from Meld's `matchers/diffutil.py` and `matchers/merge.py`. The
+arguments, the colours, the keys, and the filters you start with follow Meld too. The rest is written from scratch.
+
+When you aren't sure how something should work, see what [Meld](https://gitlab.gnome.org/GNOME/meld) does. If we do it
+differently on purpose, say so in the [checklist](docs/parity.md#what-we-do-differently).
+
+Like Meld, this is under the [GPL, version 2 or later](COPYING), and so is what you contribute.
