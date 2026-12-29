@@ -309,7 +309,8 @@ test "copying a path, and opening a file in the chosen program" {
         r.held.app.prefs.editor = "cp {file} $dir/line-{line}"
         r.press(.OpenOutside)
         let waited: u64 = 0
-        while !std.sys.Fs.exists("$dir/line-2")? && waited < 100 {
+        // It is there before all of it is written.
+        while (try std.sys.Fs.read_text("$dir/line-2")).ok() != .Some("one\ntwo\n") && waited < 250 {
             std.time.sleep(std.time.millis(20))
             waited += 1
         }

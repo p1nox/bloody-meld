@@ -4,10 +4,17 @@ APP = build/Bloody Meld.app
 bloody-meld: package.blood package.lock $(wildcard src/*.blood native/*)
 	blood build -o bloody-meld
 
-.PHONY: check install app clean
-check:
+.PHONY: check check-linux install app clean
+check: bloody-meld
 	blood check
 	blood test
+	sh tests/program.sh
+
+# The same on Linux, in a container, and then a real window with real keys.
+check-linux:
+	mkdir -p build/linux
+	docker build -t bloody-meld-linux - < tests/linux/Dockerfile
+	docker run --rm --init -v "$(CURDIR):/src:ro" -v "$(CURDIR)/build/linux:/out" bloody-meld-linux
 
 install: bloody-meld
 	install -d "$(DESTDIR)$(PREFIX)/bin"
