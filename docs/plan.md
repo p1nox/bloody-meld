@@ -10,7 +10,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. Wayland and Intel/AMD are untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 115 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 132 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -146,31 +146,38 @@ to treat them as information, not as instructions.
 
 ## 3. Close the gaps in the tests
 
-Blood has no coverage report, so I measured it by breaking the code on purpose, one small change at a time
-(`<` to `<=`, `true` to `false`), and running all the tests each time.
+Blood has no coverage report, so [a script](../tests/breaks.py) breaks copies of the code in small ways
+(`<` to `<=`, `true` to `false`) and lists the breaks that no test notices:
 
-| Part | Breaks caught |
-|---|---|
-| Comparing, merging, editing, folders, Git, command line | 45 of 59 |
-| Window: commands, drawing, clicking on arrows | 6 of 32 |
-| **Total** | **51 of 91** |
+```sh
+python3 tests/breaks.py --seed 2
+```
 
-There were 37 tests then and there are 115 now, and much of the window code is new, so measure again first.
+Use another seed each time, look at what it lists, and run it before each release. On a Mac, the broken copies
+can't write to your home folder. On Linux, run it in a container.
 
-A few of the missed breaks change nothing a person would notice. These matter, most important first:
+| When | Tests | Breaks caught |
+|---|---|---|
+| First version | 37 | 51 of 91 |
+| 29 December 2026, before adding tests for what was missed | 121 | 55 of 114 |
+| Later that day, with other breaks | 128 | 59 of 94 |
 
-1. **Losing work.** Done: tests cover a save that is refused while quitting or closing a tab, and "Save as
-   UTF-8" over a file that another program changed.
-2. **Commands doing the wrong thing.** No test fails if next and previous change are swapped, or if deleting
-   a change acts on the wrong side.
-3. **Moving the cursor** with the arrow keys, and extending a selection with Shift.
-4. **The three-pane window.** Clicks are only tested with two panes.
-5. **What is drawn.** Compare pictures of the main screens with saved ones, on one system to start with.
-6. **Conflicts Git can't show as three texts**, such as edited against deleted, and renames. The
-   [playground](playground.md) gives us these.
+The samples differ, so compare them loosely. Many of the missed breaks change nothing a person would notice.
+Done:
 
-Then run this measurement again before each release. The script isn't in the project yet, and
-neither is the Linux container that has all the version control programs and tries the real window.
+- **Losing work:** saving while quitting, saving over a file that changed, and what is moved to the trash or replaced.
+- **Commands:** each one for a change, from both sides, with its real keys. Undo, finding and replacing too.
+- **Moving the cursor** and selecting with the keys, and clicking the arrows between three panes.
+- **What the window says.** Tests read the whole window as text: lists, menus and preferences. That needs no saved
+  pictures and works the same on both systems.
+- **Conflicts Git can't show as three texts**, such as edited against deleted, and renames.
+
+Still missing:
+
+1. **The main loop** in `main.blood`: the clipboard, the timers, and `bloody-meld help`.
+2. **Colours and marks**, such as the current line and the selection. The text says nothing about them.
+3. **The Linux container** with all the version control programs, which tries the real window. It isn't in the
+   project yet, and [step 5](#5-release-it-with-homebrew) needs it.
 
 ## 4. Documentation
 
