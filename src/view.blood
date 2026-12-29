@@ -40,6 +40,13 @@ priv fn tool(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, cm
     ui.kit.button(mut v, label, label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit, .Do(cmd))
 }
 
+/// The button for what people came to do.
+priv fn main_button(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, key: str, label: str, move msg: meld.app.Msg) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let st = v.style(ui.Style { bg: .Some(p.action), hover_bg: .Some(ui.Color.over_srgb(p.action, ui.Color.from_rgb(0, 1.0), 0.15)), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(white) })
+    v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, move msg)
+}
+
 priv fn toggle(mut v: ui.View<meld.app.Msg>, p: meld.theme.Palette, label: str, on: bool, cmd: meld.app.Cmd) {
     let kind: ui.kit.ButtonKind = if on { .Secondary } else { .Ghost }
     ui.kit.button(mut v, label, if on { "✓ $label" } else { label }, ui.kit.ButtonStyle { kind, size: .Sm }, p.kit, .Do(cmd))
@@ -478,7 +485,7 @@ priv fn versions(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pa
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0) })
     v.row("commit", ui.Box { h: .Fixed { pt: meld.app.FINDBAR }, gap: 8.0, align: .Center, style: st }) { mut v =>
         v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
-        ui.kit.button(mut v, "go", if staging { "Commit staged files" } else { "Commit selected files" }, ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Do(.Commit))
+        main_button(mut v, p, "go", if staging { "Commit staged files" } else { "Commit selected files" }, .Do(.Commit))
     }
 }
 
@@ -512,7 +519,7 @@ priv fn form(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palett
             }
         }
         v.row("go", ui.Box { gap: 8.0 }) { mut v =>
-            ui.kit.button(mut v, "compare", "Compare", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Compare)
+            main_button(mut v, p, "compare", "Compare", .Compare)
             ui.kit.button(mut v, "blank", "Blank comparison", ui.kit.ButtonStyle {}, p.kit, .CompareBlank)
             ui.kit.button(mut v, "recent", "Recent comparisons", ui.kit.ButtonStyle {}, p.kit, .Do(.Menu { which: .Recent }))
         }
@@ -564,15 +571,15 @@ priv fn dialog(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
                 .Confirm { act, title: _, body: _, yes, other } => {
                     let safe = act.safe()
                     if safe && !other.is_empty() { ui.kit.button(mut v, "other", other, ui.kit.ButtonStyle {}, p.kit, .Other) }
-                    ui.kit.button(mut v, "yes", yes, ui.kit.ButtonStyle { kind: if safe { .Primary } else { .Danger } }, p.kit, .Submit)
-                    if !safe && !other.is_empty() { ui.kit.button(mut v, "other", other, ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Other) }
+                    if safe { main_button(mut v, p, "yes", yes, .Submit) } else { ui.kit.button(mut v, "yes", yes, ui.kit.ButtonStyle { kind: .Danger }, p.kit, .Submit) }
+                    if !safe && !other.is_empty() { main_button(mut v, p, "other", other, .Other) }
                 }
-                .Path { pane: _ } => ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                .Path { pane: _ } => main_button(mut v, p, "yes", "Save", .Submit)
                 .Patch { from: _, to: _ } => {
                     ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle {}, p.kit, .PatchCopy)
-                    ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                    main_button(mut v, p, "yes", "Save", .Submit)
                 }
-                .Line => ui.kit.button(mut v, "yes", "Go", ui.kit.ButtonStyle { kind: .Primary }, p.kit, .Submit)
+                .Line => main_button(mut v, p, "yes", "Go", .Submit)
                 _ => {}
             }
         }

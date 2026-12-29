@@ -21,6 +21,8 @@ pub struct Palette {
     pub new_ink: ui.Color
     pub changed_ink: ui.Color
     pub error_ink: ui.Color
+    /// The main button. Not Blood's own red, which means a conflict here.
+    pub action: ui.Color
 }
 
 priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
@@ -33,9 +35,9 @@ pub fn palette(dark: bool) -> Palette {
             insert: rgb(0x123806), insert_line: rgb(0x2f6b1c)
             replace: rgb(0x003266), replace_line: rgb(0x0053a6)
             conflict: rgb(0x7a2a28), conflict_line: rgb(0xac3b39)
-            inline: rgb(0x24527e), caret_line: ui.Color.from_rgb(0xffff00, 0.015)
-            selection: ui.Color.from_rgb(0x5b9dff, 0.16), found: ui.Color.from_rgb(0xffb000, 0.45)
-            new_ink: rgb(0xa5ff4c), changed_ink: rgb(0x65b2ff), error_ink: rgb(0xff7b78)
+            inline: rgb(0x17436e), caret_line: ui.Color.from_rgb(0xffff00, 0.015)
+            selection: ui.Color.from_rgb(0x5b9dff, 0.13), found: ui.Color.from_rgb(0x5c4000, 0.9)
+            new_ink: rgb(0xa5ff4c), changed_ink: rgb(0x65b2ff), error_ink: rgb(0xffa7a5), action: rgb(0x2f6fb5)
         }
     } else {
         let t = ui.Theme.light()
@@ -45,8 +47,8 @@ pub fn palette(dark: bool) -> Palette {
             replace: rgb(0xbdddff), replace_line: rgb(0x65b2ff)
             conflict: rgb(0xffa5a3), conflict_line: rgb(0xff4f4c)
             inline: rgb(0x8ac2ff), caret_line: ui.Color.from_rgb(0xffff00, 0.25)
-            selection: ui.Color.from_rgb(0x2f7dff, 0.35), found: ui.Color.from_rgb(0xffb000, 0.55)
-            new_ink: rgb(0x207000), changed_ink: rgb(0x004fb0), error_ink: rgb(0xb01815)
+            selection: ui.Color.from_rgb(0x5b9dff, 0.25), found: ui.Color.from_rgb(0xffb000, 0.55)
+            new_ink: rgb(0x164e00), changed_ink: rgb(0x004fb0), error_ink: rgb(0x881210), action: rgb(0x215da5)
         }
     }
 }
@@ -55,16 +57,31 @@ pub fn palette(dark: bool) -> Palette {
 pub fn Palette.tone(p: Palette, t: syntax.Tone) -> ui.Color {
     let dark = p.kit is .Dark
     let c: u32 = match t {
-        .Keyword => if dark { 0xff9d6b } else { 0xa62c00 }
-        .StringLit => if dark { 0x9fd27c } else { 0x2c6b13 }
-        .Comment => if dark { 0x9097a3 } else { 0x656d78 }
-        .Number | .Constant => if dark { 0xd7a6ff } else { 0x7a2fb8 }
-        .Type => if dark { 0x7fd4d9 } else { 0x0b6470 }
-        .Function => if dark { 0x8cbcff } else { 0x1d4fa8 }
-        .Property | .Info => if dark { 0xe3c57c } else { 0x7a5200 }
+        .Keyword => if dark { 0xffab80 } else { 0x802200 }
+        .StringLit => if dark { 0x9fd27c } else { 0x204d0e }
+        .Comment => if dark { 0xbabfc6 } else { 0x3f444a }
+        .Number | .Constant => if dark { 0xdaacff } else { 0x5f2590 }
+        .Type => if dark { 0x7fd4d9 } else { 0x084b54 }
+        .Function => if dark { 0x94c1ff } else { 0x174088 }
+        .Property | .Info => if dark { 0xe3c57c } else { 0x5d3e00 }
         .Addition => return p.new_ink
         .Deletion => return p.error_ink
         _ => return p.ui.text
     }
     rgb(c)
+}
+
+/// How bright a colour looks, from 0 to 1, as the web's contrast rules count it. The parts of a colour are linear already.
+priv fn light(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+test "code stays readable on every change, selected or found, in both themes" {
+    for dark in [false, true] {
+        let p = palette(dark)
+        for t in [syntax.Tone.Plain, .Keyword, .StringLit, .Comment, .Number, .Type, .Function, .Property, .Addition, .Deletion] {
+            for fill in [p.ui.bg, p.insert, p.replace, p.conflict, p.inline] { for over in [ui.Color.clear(), p.selection, p.found] {
+                let (a, b) = (light(p.tone(t)), light(ui.Color.over_srgb(fill, ui.Color { a: 1.0, ..over }, over.a)))
+                assert (std.num.max<f32>(a, b) + 0.05) / (std.num.min<f32>(a, b) + 0.05) >= 4.5
+            } }
+        }
+    }
 }
