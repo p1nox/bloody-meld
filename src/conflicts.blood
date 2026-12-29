@@ -83,9 +83,10 @@ struct Stages { path: str, ids: Vec<str> = ["", "", ""], odd: bool = false }
 
 // ---- Asking Git ----
 
-/// Runs Git without the settings that change what it prints.
+/// Runs Git without the settings that change what it prints, and with file names as they are: `[id].tsx`
+/// is a pattern to it otherwise.
 priv fn ran(dir: str, args: [str]) -> meld.vc.Ran needs { std.sys.Process } fails { meld.vc.Failed } {
-    let all: Vec<str> = ["-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false", "-c", "merge.conflictStyle=diff3"]
+    let all: Vec<str> = ["--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false", "-c", "merge.conflictStyle=diff3"]
     for a in args { all.push(a.clone()) }
     meld.vc.run("git", dir, all)?
 }
@@ -184,7 +185,7 @@ priv fn Merge.range(m: Merge, theirs: bool) -> str {
 
 /// The name of a file on one side, which may have renamed it.
 priv fn there(dir: str, commit: str, path: str, id: str) -> str needs { std.sys.Process } {
-    if id.is_empty() || ask(dir, ["rev-parse", "--verify", "--quiet", "$commit:$path"]).trim() == id { return path.clone() }
+    if id.is_empty() || id_of(dir, "$commit:$path") == id { return path.clone() }
     for l in ask(dir, ["ls-tree", "-r", "-z", commit.clone()]).split("\0") {
         if l.contains(" $id\t") { return l.split("\t")[1].clone() }
     }
@@ -658,9 +659,21 @@ priv fn decided(f: Stages, same_as: str, there: bool) -> Option<Finding> {
     .Some(finding)
 }
 
-/// A file as the merge left it, `.None` when it isn't there.
+/// Whether the merge left something with this name. A submodule is there too, without text of its own.
+priv fn Merge.has(m: Merge, path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if m.result.is_empty() { (try std.sys.Fs.lstat(std.path.join(m.root, path))).ok() is .Some(_) } else { !id_of(m.root, "${m.result}:$path").is_empty() }
+}
+
+/// What Git calls the contents of a file in a commit, or in the index without one. Empty when it isn't there.
+priv fn id_of(dir: str, name: str) -> str needs { std.sys.Process } { ask(dir, ["rev-parse", "--verify", "--quiet", name.clone()]).trim().clone() }
+
+/// A file as the merge left it, `.None` when it can't be read. Of a link it is where that leads, as in Git.
 priv fn Merge.now(m: Merge, path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } {
-    if m.result.is_empty() { return (try std.sys.Fs.read(std.path.join(m.root, path))).ok() }
+    if m.result.is_empty() {
+        let at = std.path.join(m.root, path)
+        if (try std.sys.Fs.lstat(at)).ok() is .Some(l) && l.kind is .Symlink { return (try std.sys.Fs.read_link(at)).ok().map { move to => std.bytes.of_str(to) } }
+        return (try std.sys.Fs.read(at)).ok()
+    }
     let r = ran(m.root, ["cat-file", "blob", "${m.result}:$path"]) catch { _ => return .None }
     if r.code == 0 { .Some(r.out.clone()) } else { .None }
 }
@@ -680,8 +693,9 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
         if bytes is .Some(b) && whole is .Some(w) && !read(w).hunks.is_empty() && text_of(b) is .Some(lines) {
             found = look(f.path, w, lines_of(m.root, f.ids[1]) ?? [], lines_of(m.root, f.ids[2]) ?? [], lines)
         } else if !waiting.contains("\t${f.path}\0") {
-            let id = if m.result.is_empty() { ask(m.root, ["hash-object", "--", f.path.clone()]) } else { ask(m.root, ["rev-parse", "--verify", "--quiet", "${m.result}:${f.path}"]) }
-            if decided(f, id.trim(), bytes is .Some(_)) is .Some(one) { found.push(one) }
+            // `hash-object` would follow a link, so for one ask the index: it is decided there.
+            let id = if m.result.is_empty() && !f.odd { ask(m.root, ["hash-object", "--", f.path.clone()]).trim().clone() } else { id_of(m.root, "${m.result}:${f.path}") }
+            if decided(f, id, m.has(f.path)) is .Some(one) { found.push(one) }
         }
         if waiting.contains("\t${f.path}\0") && !(found.any { x => x.what == "markers" }) {
             found.push(Finding { file: f.path.clone(), what: "unmerged", say: "Git still has this file in conflict: git add it, or git rm it, when it is done" })
@@ -699,7 +713,7 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
         if whole is .Some(w) && lines is .Some(l) && ours is .Some(o) && theirs is .Some(t) {
             out.append_cloned(look(path, w, o, t, l))
         } else {
-            let say = if m.now(path) is .None { "This file had no conflict, and it is gone" } else if whole is .None { "This file is new, and neither side has it" } else { "This file changed, and it had no conflict" }
+            let say = if !m.has(path) { "This file had no conflict, and it is gone" } else if id_of(m.root, "$tree:$path").is_empty() { "This file is new, and neither side has it" } else { "This file changed, and it had no conflict" }
             out.push(Finding { file: path.clone(), what: "outside", say })
         }
     }

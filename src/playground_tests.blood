@@ -181,3 +181,52 @@ test "conflicts: a file that one side renamed, and who uses its functions" {
         assert r.conflicts[0].related == [meld.conflicts.Related { side: "theirs", file: "cart.py", line: 1, text: "total = price(3)" }]
     }
 }
+
+test "conflicts: a name that looks like a pattern only gets its own commits" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Pages", [text("[id].tsx", "1\n"), text(":x", "1\n"), text("i.tsx", "1\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "-B", "side"])?
+        save(dir, "Ana", [commit("Both", [text("[id].tsx", "2\n"), text(":x", "2\n")]), commit("Another page", [text("i.tsx", "2\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Gone", [File { path: "[id].tsx", gone: true }, File { path: ":x", gone: true }])])?
+        let said = ["${c.file} ${std.text.join([k.message.clone() for k in c.theirs.commits], ",")}" for c in meld.conflicts.report(dir, "side")?.conflicts]
+        assert said == [":x Both", "[id].tsx Both"]
+    }
+}
+
+test "check: links, pictures and submodules are there, and what is said about them is right" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        must(dir, "Ana", ["init", "-q", "--template=", "sub"])?
+        save("$dir/sub", "Ana", [commit("One", [text("s", "1\n")])])?
+        assert meld.dirdiff.run("ln", ["-s", "start", "$dir/l"]) == ""
+        save(dir, "Ana", [commit("A link, a picture and a submodule", [sigil((1, 2, 3))?])])?
+        must(dir, "Ana", ["checkout", "-q", "-B", "side"])?
+        assert meld.dirdiff.run("ln", ["-sf", "theirs", "$dir/l"]) == ""
+        save(dir, "Ana", [commit("Theirs", [])])?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        assert meld.dirdiff.run("ln", ["-sf", "ours", "$dir/l"]) == ""
+        save(dir, "Ana", [commit("Ours", [])])?
+        assert git(dir, "Ana", ["merge", "side"])?.code == 1
+        // Neither link leads anywhere.
+        assert meld.dirdiff.run("ln", ["-sf", "theirs", "$dir/l"]) == ""
+        must(dir, "Ana", ["add", "l"])?
+        std.sys.Fs.write("$dir/sigil.png", sigil((9, 9, 9))?.bytes)?
+        save("$dir/sub", "Ana", [commit("Two", [text("s", "2\n")])])?
+        let want = ["l: This is their version, without anything from ours", "sigil.png: This file changed, and it had no conflict", "sub: This file changed, and it had no conflict"]
+        let waiting = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
+        assert waiting == want
+        save(dir, "Ana", [commit("Merged", [])])?
+        let done = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
+        assert done == want
+        must("$dir", "Ana", ["rm", "-q", "-f", "l", "sigil.png"])?
+        must("$dir", "Ana", ["commit", "-q", "--amend", "-m", "Merged"])?
+        let gone = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
+        assert gone == ["l: The file is gone, with the changes of both sides", "sigil.png: This file had no conflict, and it is gone", want[2].clone()]
+    }
+}
