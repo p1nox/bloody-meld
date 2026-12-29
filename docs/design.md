@@ -19,7 +19,9 @@ around the drop so it stays distinct from the red arms.
 | Terminal help | [8-bit SVG](../assets/logos/cinder-8bit.svg) and [32 × 32 PNG](../assets/logos/cinder-8bit.png) | Edit on the SVG's 32 × 32 grid. Keep the PNG in sync, and [the copy in the program](../src/cinder.blood), which a test compares with the PNG. Scale by whole pixels without smoothing. |
 
 The pixel version simplifies the bevels so the spiral survives at small sizes. Check both
-versions on light and dark backgrounds at the size people will actually see.
+versions on light and dark backgrounds at the size people will actually see. Recent versions of
+macOS add a light grey tile behind the icon; whether to change that is
+[still open](plan.md#decisions-needed).
 
 ## The comparison window
 
@@ -55,11 +57,10 @@ meaning survives without colour.
 | Opening the app from the desktop without files, or `bloody-meld --newtab` | Open the empty comparison window. |
 | `bloody-meld ./help` or `bloody-meld -- help` | Treat `help` as a path. |
 
-Keep the first usage line visible alongside a compact icon. That takes 80 columns and at least 256
-colours. If the terminal is too narrow,
-lacks colour support or has colour disabled, show plain help. Redirected help must contain
-only text, with no escape sequences. Keep artwork out of version output, errors and data
-intended for scripts.
+Keep the first usage line visible alongside a compact icon. That takes 80 columns and at least
+256 colours. If the terminal is too narrow, lacks colour support or has colour disabled, show
+plain help. Redirected help must contain only text, with no escape sequences. Keep artwork out
+of version output, errors and data intended for scripts.
 
 ## Future decisions
 

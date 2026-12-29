@@ -28,12 +28,13 @@ You need [Blood](https://github.com/anomalyco/blood#install) 0.0.26 or newer.
 
 ```sh
 make            # builds ./bloody-meld
-make install    # copies it to ~/.local/bin (change with PREFIX=/usr/local)
+make install    # copies it to ~/.local/bin (change with PREFIX=/usr/local);
+                # on Linux, adds it to the applications menu too
 make app        # macOS only: builds "build/Bloody Meld.app"
 make check      # type-checks and runs the tests
 ```
 
-**macOS** needs the Xcode Command Line Tools, 16.3 or newer.
+**macOS** needs version 15 or newer, and the Xcode Command Line Tools, 16.3 or newer.
 
 **Linux** needs Clang 19 or newer, a Vulkan driver, and these packages (Debian and Ubuntu names):
 
@@ -45,6 +46,9 @@ sudo apt install clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev li
 It also needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29. Unpack a release and
 copy its `include` files to `/usr/local/include` and `lib/libwgpu_native.so` to `/usr/local/lib`, then
 run `sudo ldconfig`.
+
+To choose files in a dialog on Linux, install `zenity` or `kdialog`. Without them you can type or paste
+paths.
 
 ## Use
 
@@ -123,9 +127,6 @@ can see the resemblance in the logo, and the name was too cool not to own ðŸ‘¹ ð
 
 The [checklist](docs/parity.md) compares every feature with Meld's. The [design notes](docs/design.md)
 explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next.
-
-On Linux, install `zenity` or `kdialog` to choose files in a dialog. Without them you can type or
-paste paths.
 
 ## Licence
 

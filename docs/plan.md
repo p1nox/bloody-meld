@@ -60,6 +60,9 @@ the second.
 
 ### What to build, in order
 
+These are commands, like `help` and `playground` today: the command wins, and `./conflicts` means a file
+with that name.
+
 **2a. `bloody-meld conflicts --json`: everything needed to decide, in one call.** For each conflict:
 
 - a number, the file, the lines, and the kind (both edited, edited and deleted, both added, renamed);
@@ -73,7 +76,7 @@ the second.
 {
   "id": 1, "file": "src/price.py", "lines": [12, 14], "kind": "both edited",
   "base": "return total",
-  "ours":   { "text": "return round(total, 2)", "commits": [{ "id": "a1b2c2d", "message": "Round prices to cents" }] },
+  "ours":   { "text": "return round(total, 2)", "commits": [{ "id": "a1b2c3d", "message": "Round prices to cents" }] },
   "theirs": { "text": "return total * (1 + tax)", "commits": [{ "id": "d4e5f6a", "message": "Add tax to the total" }] },
   "related": [{ "side": "theirs", "file": "src/cart.py", "line": 40, "text": "price(items, tax=0.2)" }]
 }
@@ -124,7 +127,7 @@ Blood has no coverage report, so I measured it by breaking the code on purpose, 
 | Window: commands, drawing, clicking on arrows | 6 of 32 |
 | **Total** | **51 of 91** |
 
-That was before step 1, which added 55 tests and rewrote much of the window code, so measure again first.
+There were 37 tests then and there are 99 now, and much of the window code is new, so measure again first.
 
 A few of the missed breaks change nothing a person would notice. These matter, most important first:
 
@@ -143,10 +146,10 @@ neither is the Linux container that has all the version control programs and tri
 
 ## 4. Documentation
 
-The README covers building, using it with Git, and the keys. Still missing:
+The README covers building, using it with Git, and the keys, and the [playground guide](playground.md)
+walks through a first merge. Still missing:
 
 - a screenshot at the top, and how to install with brew (after step 5);
-- a short guide to a first merge, using the [playground](playground.md);
 - a page for agents: the commands, the JSON fields and the exit codes (with step 2);
 - common problems, such as the app not opening on Linux because a graphics driver is missing;
 - how to contribute: how the code is organised, how to run the tests, and what came from Meld.
@@ -202,6 +205,6 @@ nothing about whether it would build on Windows.
 
 ## Decisions needed
 
-- **Command names.** `bloody-meld conflicts` could also mean a file called `conflicts`. Suggestion: the
-  command wins, and `./conflicts` means the file.
+- **The icon on a Mac.** Recent versions of macOS put Cinder on a light grey tile, as they do with every icon
+  that doesn't fill their rounded square. Keep that, or make a Mac version with its own dark background.
 - **An Apple Developer account**, needed only for the app in the Dock, not for the brew command.

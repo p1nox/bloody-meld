@@ -81,7 +81,6 @@ What Meld does, taken from its source, and what Bloody Meld does today.
   the "Open…" button above a pane, or the command line.
 - **Translations.** The app is in English only. Meld has 52 translations, but they fit
   Meld's own sentences, so most would have to be written again.
-
 - **Smaller things.** An overview map for folders; choosing the language for syntax colours; clearing the
   list of commands in version control; Escape to stop a folder scan; finding a name in the version
   control list; remembering a maximised window and which files (same, modified, new) are shown.
@@ -93,6 +92,10 @@ What Meld does, taken from its source, and what Bloody Meld does today.
   the staged files, as `git commit` does. The other version control programs commit the selected files.
 - **The commit message is part of the version control tab**, not a separate window.
 - **`--newtab` doesn't wait** until the tab is closed. Leave it out in `git difftool` and `git mergetool`.
+- **Without arguments in a terminal it shows the help.** Meld opens an empty window; here that is
+  `bloody-meld --newtab`. Opened from the desktop, both show the window.
+- **`help` and `playground` are commands.** Write `./help` for a file with that name.
+- **Pictures in a Git conflict** open side by side. To choose one, use `git checkout --ours` or `--theirs`.
 - **Other defaults.** Line numbers, the current line and untracked files are shown from the start.
 - **Some keys differ.** The list is under F1.
 - **Quitting** asks about unsaved files, but not whether a saved merge is resolved. Closing its tab does.
