@@ -3,17 +3,17 @@ namespace meld.playground
 /// What each file should end up as, for the ones that Git can't merge or merges wrongly.
 fn answers() -> Vec<File> fails { image.Error } {
     let out: Vec<File> = [
-        text("prices.py", "\"\"\"What things cost.\"\"\"\n\n\ndef total(prices):\n    \"\"\"What the customer pays.\"\"\"\n    return round(sum(prices) * 1.21, 2)\n")
-        text("stock.py", "\"\"\"What is on the shelves.\"\"\"\n\nshelves = {\"tea\": 4, \"coffee\": 0}\n\n\ndef in_stock(item):\n    return shelves.get(item, 0) > 0\n\n\ndef restock(item, count):\n    shelves[item] = shelves.get(item, 0) + count\n\n\ndef sold_out():\n    return [item for item in shelves if not in_stock(item)]\n")
-        text("settings.py", "OPENS = {\n    \"mon\": 9,\n    \"tue\": 9,\n    \"wed\": 9,\n    \"thu\": 9,\n    \"fri\": 11,\n}\n")
-        File { path: "old_labels.py", gone: true }
-        text("CONTRIBUTING.md", "# Contributing\n\nRun the program before you send a change.\nSay in each commit why you made the change.\n")
-        text("invoice.py", "from shipping import cost\n\n\ndef lines(order):\n    return [(\"Goods\", order[\"total\"]), (\"Shipping\", cost(order[\"weight\"], order[\"country\"]))]\n\n\nif __name__ == \"__main__\":\n    print(lines({\"total\": 20, \"weight\": 2, \"country\": \"FR\"}))\n")
-        text("windows.txt", "Notes for the till\r\n\r\nOpen from 10 to 18\r\n\r\nCall Ana if it breaks\r\n")
-        text("café.txt", "Café con leche descafeinado: 2,00 €\nTé: 1,50 €\n")
-        logo((40, 90, 200))?
+        text("eternal_conflict.cpp", eternal(HELL, BAAL, "std::max(hit * HELL_PERCENT / 100, 1)", LOUD))
+        text("belt.cpp", belt("$PICK_UP$RUN_OUT"))
+        text("levels.h", levels("\n    1,\n    14,\n    22,\n    27,\n    35,\n"))
+        File { path: "old_shrines.cpp", gone: true }
+        text("CONTRIBUTING.md", "# Contributing\n\nPlay one act before you send a change.\nSay in each commit why you made the change.\n")
+        text("necromancer.cpp", hero("necromancer", "Mephisto", 50, "life_left(700, 90, demon.resist)"))
+        text("cow_level.txt", cows(10, 18))
+        text("épées.txt", swords("Épée sacrée de Tyraël", 2000))
+        sigil((40, 90, 200))?
     ]
-    for f in all_messages("basket", ".") { out.push(f.clone()) }
+    for f in all_messages("stash", ".") { out.push(f.clone()) }
     out
 }
 
@@ -27,14 +27,14 @@ test "the playground stops at the conflicts it promises, and its answers finish 
         for l in shown.trim_end().split("\n") {
             if l[0..2] is "UU" | "AA" | "DU" { conflicts.push(l.clone()) } else { clean.push(l.clone()) }
         }
-        assert conflicts.len() == 16 && conflicts.contains("AA CONTRIBUTING.md") && conflicts.contains("DU old_labels.py") && conflicts.contains("UU café.txt")
-        assert clean == ["A  invoice.py", "M  text_tools.py"]
+        assert conflicts.len() == 16 && conflicts.contains("AA CONTRIBUTING.md") && conflicts.contains("DU old_shrines.cpp") && conflicts.contains("UU épées.txt")
+        assert clean == ["M  names.cpp", "A  necromancer.cpp"]
         let hunks: u64 = 0
-        for p in PAGES { hunks += std.sys.Fs.read_text("$dir/messages/$p.txt")?.split("<<<<<<<").len() - 1 }
+        for p in WHO { hunks += std.sys.Fs.read_text("$dir/messages/$p.txt")?.split("<<<<<<<").len() - 1 }
         assert hunks == 20
         // Git merged these two by itself: one well, one not.
-        assert std.sys.Fs.read_text("$dir/text_tools.py")?.contains("text[:1].upper()")
-        assert std.sys.Fs.read_text("$dir/shipping.py")?.contains("def cost(weight, country)") && std.sys.Fs.read_text("$dir/invoice.py")?.contains("cost(order[\"weight\"]))")
+        assert std.sys.Fs.read_text("$dir/names.cpp")?.contains(CHECK)
+        assert std.sys.Fs.read_text("$dir/combat.h")?.contains("int resist)") && std.sys.Fs.read_text("$dir/necromancer.cpp")?.contains("life_left(700, 90))")
         save(dir, "Ana", [commit("Merge feature", answers()?)])?
         assert git(dir, "Ana", ["status", "--porcelain"])?.out.is_empty()
         assert git(dir, "Ana", ["rev-parse", "-q", "--verify", "HEAD^2"])?.code == 0
@@ -61,7 +61,7 @@ test "a picture in conflict shows both sides" {
         let dir = make("")?
         defer { let _ = try std.sys.Fs.remove_tree(dir) }
         let a = meld.app.App {}
-        a.begin(meld.cli.parse(["$dir/logo.png"])?)
+        a.begin(meld.cli.parse(["$dir/sigil.png"])?)
         assert a.tabs[a.cur].kind is .Picture
         let shown = a.tabs[a.cur].pictures.all
         assert shown.len() == 2 && !a.tabs[a.cur].pictures.same && shown[0].w == 64
@@ -84,23 +84,23 @@ test "conflicts: what an agent gets for the playground, while it resolves it and
         defer { let _ = try std.sys.Fs.remove_tree(dir) }
         let r = meld.conflicts.report("$dir/messages", "")?
         assert r.operation == "merge" && r.ours.name == "main" && r.theirs.name == "feature" && r.conflicts.len() == 28 && r.resolved == 0
-        let price = one(r, "prices.py#1")
-        assert price.base == .Some("    return sum(prices)") && price.ours.text == .Some("    return round(sum(prices), 2)") && price.lines == .Some([6, 10])
-        assert price.ours.commits.len() == 1 && price.ours.commits[0].message.contains("0.30000000000000004") && price.theirs.commits[0].message.contains("21%")
-        let old = one(r, "old_labels.py#1")
+        let hit = one(r, "eternal_conflict.cpp#1")
+        assert hit.base == .Some("    return hit;") && hit.ours.text == .Some("    return std::max(hit, 1);") && hit.lines == .Some([18, 22])
+        assert hit.ours.commits.len() == 1 && hit.ours.commits[0].message.contains("come last") && hit.theirs.commits[0].message.contains("150%")
+        let old = one(r, "old_shrines.cpp#1")
         assert old.kind == "deleted by us" && old.ours.text is .None && old.ours.commits[0].message.contains("nothing uses these") && old.lines is .None
-        assert one(r, "logo.png#1").theirs.text is .None && one(r, "windows.txt#1").base == .Some("Open from 9 to 17")
+        assert one(r, "sigil.png#1").theirs.text is .None && one(r, "cow_level.txt#1").base == .Some("Open from 9 to 17")
         // Text from commits can't reach the terminal's controls.
         r.conflicts[0].ours.commits[0].message = "a\u{1b}[2Jb\u{9b}c"
         assert r.text().contains("a?[2Jb?c") && r.text().contains("28 conflicts in 16 files")
 
         // The numbers stay the same while others are resolved.
-        let home = std.sys.Fs.read_text("$dir/messages/home.txt")?
+        let home = std.sys.Fs.read_text("$dir/messages/charsi.txt")?
         let from = home.find("<<<<<<< HEAD\nadd")?
         let to = home.find(">>>>>>> feature\nadd.colour")?
-        std.sys.write_text("$dir/messages/home.txt", "${home[0..from]}add = Added to your basket.\n${home[to + 16..home.len()]}")?
-        let left = [c.id.clone() for c in meld.conflicts.report(dir, "")?.conflicts if c.file == "messages/home.txt"]
-        assert left == ["messages/home.txt#1", "messages/home.txt#3"]
+        std.sys.write_text("$dir/messages/charsi.txt", "${home[0..from]}add = Added to your stash.\n${home[to + 16..home.len()]}")?
+        let left = [c.id.clone() for c in meld.conflicts.report(dir, "")?.conflicts if c.file == "messages/charsi.txt"]
+        assert left == ["messages/charsi.txt#1", "messages/charsi.txt#3"]
 
         for f in answers()? { if f.gone { std.sys.Fs.remove("$dir/${f.path}")? } else { std.sys.Fs.write("$dir/${f.path}", f.bytes)? } }
         must(dir, "Ana", ["add", "-A"])?
@@ -113,8 +113,8 @@ test "conflicts: what an agent gets for the playground, while it resolves it and
         // Joined lines are new, and both files that could only go one way are named. Where both
         // changes fit side by side there is nothing to say.
         let said = [std.text.join([f.file.clone(), f.what.clone()], " ") for f in after.findings]
-        for want in ["prices.py new", "old_labels.py lost", "logo.png lost", "invoice.py outside", "messages/home.txt new"] { assert said.contains(want) }
-        for f in after.findings { assert !(f.file is "stock.py" | "CONTRIBUTING.md" | "VERSION") && !(f.what is "markers" | "unmerged") }
+        for want in ["eternal_conflict.cpp new", "old_shrines.cpp lost", "sigil.png lost", "necromancer.cpp outside", "messages/charsi.txt new"] { assert said.contains(want) }
+        for f in after.findings { assert !(f.file is "belt.cpp" | "CONTRIBUTING.md" | "VERSION") && !(f.what is "markers" | "unmerged") }
     }
 }
 

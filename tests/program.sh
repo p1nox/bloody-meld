@@ -35,7 +35,7 @@ ok "agents --skill prints a skill" says "name: bloody-meld" "$bm" agents --skill
 ok "playground makes a repository" "$bm" playground "$tmp/pg"
 ok "playground leaves a folder with files alone" gives 1 "$bm" playground "$tmp/pg"
 cd "$tmp/pg" || exit 1
-ok "conflicts lists them" says "prices.py" "$bm" conflicts
+ok "conflicts lists them" says "eternal_conflict.cpp" "$bm" conflicts
 ok "conflicts --json is JSON" sh -c "'$bm' conflicts --json | python3 -c 'import json, sys; assert json.load(sys.stdin)[\"conflicts\"]' || ! command -v python3"
 ok "check finds the markers" gives 1 "$bm" check
 cd "$tmp" || exit 1

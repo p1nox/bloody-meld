@@ -125,8 +125,8 @@ leave a conflict for the person, with a question. I found nothing like this on t
 **2g. An MCP server.** `bloody-meld mcp` offers the same commands to agents that prefer MCP (Blood has an
 `mcp` package). This comes last because agents can already run commands.
 
-**An idea for `check`:** one side changes a function and the other adds a call to it, as in `invoice.py` in the
-playground. Git merges that without a conflict, and `check` doesn't notice it yet.
+**An idea for `check`:** one side changes a function and the other adds a call to it, as in `necromancer.cpp`
+in the playground. Git merges that without a conflict, and `check` doesn't notice it yet.
 
 ### What we measured
 
@@ -150,7 +150,7 @@ apart from spaces at the ends of lines and empty lines.
 - **`check` reports too much.** It listed four lost changes in `8102e89cf7`, where the conflicted files equal the
   maintainers'. Two of them had only moved to another indentation, and it no longer calls those lost.
 
-This is one run of each, with one model. Meld is public, so the model may have seen these merges before. A test
+The playground was a small shop in Python then, with the same kinds of conflicts. This is one run of each, with one model. Meld is public, so the model may have seen these merges before. A test
 that could show a difference needs a smaller model, or newer and harder merges, and several runs of each.
 
 The commit messages and code in these reports are written by other people. The instructions tell agents
