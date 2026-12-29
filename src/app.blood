@@ -303,17 +303,27 @@ priv fn App.open_vc(mut a: App, path: str) -> bool needs { std.sys.Fs, std.sys.P
 /// Opens what changed in one file under version control.
 pub fn App.open_item(mut a: App, vc: meld.vc.Vc, item: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let it = vc.items[item]
+    let here = std.path.join(vc.root, it.path)
+    let name = (try std.path.file_name(here)).ok() ?? ""
+    if meld.picture.is_picture(it.path) && it.kind is .Conflict && vc.both(it.path) is .Some(sides) && (try std.r#test.TempDir.with_prefix("bloody-meld")).ok() is .Some(made) {
+        let dir = made.keep()
+        a.temps.push(dir.clone())
+        let (ours, theirs) = ("$dir/local $name", "$dir/remote $name")
+        let _ = try std.sys.Fs.write(ours, sides.0)
+        let _ = try std.sys.Fs.write(theirs, sides.1)
+        a.add(Tab { kind: .Picture, pictures: meld.picture.open(if vc.show.local_first { [ours, theirs] } else { [theirs, ours] }) })
+        return
+    }
     if !meld.picture.is_picture(it.path) || it.kind is .Conflict {
         a.add_file(vc.compare(item))
         return
     }
-    let here = std.path.join(vc.root, it.path)
     let paths: Vec<str> = [here.clone()]
     // The window only reads pictures from files.
     if vc.old_bytes(item) is .Some(bytes) && (try std.r#test.TempDir.with_prefix("bloody-meld")).ok() is .Some(made) {
         let dir = made.keep()
         a.temps.push(dir.clone())
-        let old = "$dir/last commit ${(try std.path.file_name(here)).ok() ?? ""}"
+        let old = "$dir/last commit $name"
         let _ = try std.sys.Fs.write(old, bytes)
         paths = if vc.show.local_on_left { [here, old] } else { [old, here] }
     }

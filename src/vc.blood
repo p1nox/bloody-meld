@@ -101,9 +101,9 @@ priv fn System.exact(s: System, path: str) -> str {
 
 // ---- Running commands ----
 
-struct Ran { code: u8, out: Vec<u8>, said: str }
+pub struct Ran { pub code: u8, pub out: Vec<u8>, pub said: str }
 
-priv fn run(program: str, dir: str, args: [str]) -> Ran needs { std.sys.Process } fails { Failed } {
+pub fn run(program: str, dir: str, args: [str]) -> Ran needs { std.sys.Process } fails { Failed } {
     let argv: Vec<std.bytes.Bytes> = [bytes_of(program)]
     for a in args { argv.push(bytes_of(a)) }
     let cmd = std.sys.RawCommand.new(move argv)
@@ -598,6 +598,14 @@ pub fn Vc.compare(vc: Vc, item: u64) -> meld.filediff.FileDiff needs { std.sys.F
 pub fn Vc.old_bytes(vc: Vc, item: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
     if vc.items[item].kind is .Untracked | .Added | .Ignored { return .None }
     (try must(vc.system.program(), vc.root, vc.show_old(vc.items[item].from))).ok()
+}
+
+/// Our and their version of a file in conflict in Git, `.None` when one side deleted it.
+pub fn Vc.both(vc: Vc, path: str) -> Option<(Vec<u8>, Vec<u8>)> needs { std.sys.Process } {
+    if !(vc.system is .Git) { return .None }
+    let ours = git(vc.root, ["show", ":2:$path"]) catch { _ => return .None }
+    let theirs = git(vc.root, ["show", ":3:$path"]) catch { _ => return .None }
+    .Some((move ours, move theirs))
 }
 
 /// The items with these paths, as far as they are still listed.

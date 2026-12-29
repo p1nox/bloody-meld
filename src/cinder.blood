@@ -1,0 +1,109 @@
+/// The 8-bit logo, for the help in a terminal.
+namespace meld.cinder
+
+/// The pixels of `assets/logos/cinder-8bit.png`, a letter for each colour of `INKS`.
+const ROWS: [str; 32] = [
+    "................................",
+    ".aa.............................",
+    ".abcccccccccccccccdddddddda.....",
+    ".acefffffffffffgghddiiiiiidaa...",
+    ".acfegggggggggghdiiiddjjjjjdia..",
+    ".acgfekkkkkkghdiiddjjhhhhhhhdda.",
+    ".acggfkkkkghdiidjjhhhhhhhhhhdda.",
+    ".acggfkkgfhdidjhhhhhhhhhhhhhhda.",
+    ".acggfkgfhdijjhllgggghhhhhhhhda.",
+    ".acggfgfhddjggaelaaaagghhhhhhda.",
+    ".acggffhdjhgaaefmgaaaaaghhhhhja.",
+    ".acggfhdjhgaaanomgaaaggaghhhhja.",
+    ".acgfhdjgaaaaeolfmgaaaffgahhhja.",
+    ".acfhjjgaaaaanoelmgaaafeffgahha.",
+    ".acfhgaaaaaanoellmmgaaageffgaha.",
+    ".afhgaaaaaaaeoellmmgaaaggeffgaa.",
+    ".aagffeggaaenfllmmmmgaaaaaaghfa.",
+    ".ahagffegaaefllmmmmpgaaaaaghfca.",
+    ".ahhagffefaflmmmmppfgaaagjjhfca.",
+    ".ajhhhagffaflmmmppnegaagjdhfgca.",
+    ".ajhhhhgaggagfmmpnegaghjdhfggca.",
+    ".ajhhhhhgaaaagfllfgaghjdhffggca.",
+    ".adhhhhhhggaaaaaaaggjddhfgfggca.",
+    ".adhhhhhhhhgggggghjjidhfgkfggca.",
+    ".adhhhhhhhhhhhhhhjdidhfgkkfggca.",
+    ".addhhhhhhhhhhjjdiidhgkkkkfggca.",
+    ".addhhhhhhhjjddiidhgkkkkkkefgca.",
+    "..aidjjjjjddiiidhggggggggggefca.",
+    "...aadiiiiiiddhggfffffffffffeca.",
+    ".....addddddddcccccccccccccccba.",
+    ".............................aa.",
+    "................................",
+]
+
+/// Each colour, and the nearest one in a terminal that has only 256.
+const INKS: [(u32, u8); 16] = [
+    (0x170f20, 234),
+    (0xffe1b4, 223),
+    (0xed2539, 197),
+    (0x8388a3, 103),
+    (0xff8875, 210),
+    (0xff3838, 203),
+    (0xa71032, 125),
+    (0x282441, 236),
+    (0xd6e5ff, 189),
+    (0x4d4a64, 240),
+    (0x560e28, 52),
+    (0xfe2044, 197),
+    (0xea0923, 160),
+    (0xff937b, 210),
+    (0xfffdeb, 230),
+    (0x9d0421, 124),
+]
+
+pub const WIDTH: u64 = 32
+
+/// The colour at a pixel, or none where the logo is transparent.
+priv fn ink(x: u64, y: u64) -> Option<(u32, u8)> {
+    let c = ROWS[y].byte(x)
+    if c == '.' { .None } else { .Some(INKS[(c - 'a').to_u64()]) }
+}
+
+/// The start of a colour: for the letter itself with 38, for what is behind it with 48.
+priv fn paint(c: (u32, u8), what: u64, deep: bool) -> str {
+    if deep { "\u{1b}[$what;2;${c.0 >> 16};${(c.0 >> 8) & 255};${c.0 & 255}m" } else { "\u{1b}[$what;5;${c.1}m" }
+}
+
+/// Line `n` of the logo: two rows of pixels, as half blocks.
+priv fn line(n: u64, deep: bool) -> str {
+    let out = ""
+    for x in 0..WIDTH {
+        out.push(match (ink(x, n * 2), ink(x, n * 2 + 1)) {
+            (.None, .None) => " "
+            (.Some(a), .None) => "${paint(a, 38, deep)}▀\u{1b}[0m"
+            (.None, .Some(b)) => "${paint(b, 38, deep)}▄\u{1b}[0m"
+            (.Some(a), .Some(b)) => "${paint(a, 38, deep)}${paint(b, 48, deep)}▀\u{1b}[0m"
+        })
+    }
+    out
+}
+
+/// `text` with the logo to the left of its first lines. `deep` is for terminals with every colour.
+pub fn beside(text: str, deep: bool) -> str {
+    let lines = text.split("\n")
+    let out = ""
+    for i in 0..std.num.max<u64>(lines.len(), WIDTH / 2) {
+        if i < WIDTH / 2 { out.push("${line(i, deep)}  ") }
+        if i < lines.len() { out.push(lines[i]) }
+        out.push("\n")
+    }
+    out
+}
+
+test "the logo in the terminal is the one in assets" {
+    provide { std.sys.Host } {
+        let png = image.decode(std.sys.Fs.read("assets/logos/cinder-8bit.png")?, image.Caps.default())?
+        assert png.w == 32 && png.h == 32
+        for y in 0..32u64 { for x in 0..32u64 {
+            let at = (y * 32 + x) * 4
+            let c = (png.pixels[at].to_u32() << 16) | (png.pixels[at + 1].to_u32() << 8) | png.pixels[at + 2].to_u32()
+            assert ink(x, y).map { move i => i.0 } == (if png.pixels[at + 3] == 0 { .None } else { .Some(c) })
+        } }
+    }
+}

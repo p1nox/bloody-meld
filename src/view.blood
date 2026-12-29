@@ -235,7 +235,8 @@ priv fn status(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
             let pane = f.panes[f.focus]
             let same = f.changes.is_empty()
             let n = f.conflicts()
-            let state = if same { "The files are the same" } else { "${count(f.changes.len(), "change")}${if n > 0 { ", ${count(n, "conflict")}" } else { "" }}" }
+            let unshown = [x.problem.clone() for x in f.panes if !x.problem.is_empty()]
+            let state = if same && !unshown.is_empty() { unshown[0].clone() } else if same { "The files are the same" } else { "${count(f.changes.len(), "change")}${if n > 0 { ", ${count(n, "conflict")}" } else { "" }}" }
             let col = meld.fileview.cells(pane.text.lines[pane.caret.line], pane.caret.col, f.look.tab_width) + 1
             (if f.message.is_empty() { state } else { f.message.clone() }, "Line ${pane.caret.line + 1}, column $col    ${pane.text.encoding.name()}    ${pane.text.eol.name()}")
         }

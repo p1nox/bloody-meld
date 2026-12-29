@@ -1,0 +1,72 @@
+namespace meld.playground
+
+/// What each file should end up as, for the ones that Git can't merge or merges wrongly.
+fn answers() -> Vec<File> fails { image.Error } {
+    let out: Vec<File> = [
+        text("prices.py", "\"\"\"What things cost.\"\"\"\n\n\ndef total(prices):\n    \"\"\"What the customer pays.\"\"\"\n    return round(sum(prices) * 1.21, 2)\n")
+        text("stock.py", "\"\"\"What is on the shelves.\"\"\"\n\nshelves = {\"tea\": 4, \"coffee\": 0}\n\n\ndef in_stock(item):\n    return shelves.get(item, 0) > 0\n\n\ndef restock(item, count):\n    shelves[item] = shelves.get(item, 0) + count\n\n\ndef sold_out():\n    return [item for item in shelves if not in_stock(item)]\n")
+        text("settings.py", "OPENS = {\n    \"mon\": 9,\n    \"tue\": 9,\n    \"wed\": 9,\n    \"thu\": 9,\n    \"fri\": 11,\n}\n")
+        File { path: "old_labels.py", gone: true }
+        text("CONTRIBUTING.md", "# Contributing\n\nRun the program before you send a change.\nSay in each commit why you made the change.\n")
+        text("invoice.py", "from shipping import cost\n\n\ndef lines(order):\n    return [(\"Goods\", order[\"total\"]), (\"Shipping\", cost(order[\"weight\"], order[\"country\"]))]\n\n\nif __name__ == \"__main__\":\n    print(lines({\"total\": 20, \"weight\": 2, \"country\": \"FR\"}))\n")
+        text("windows.txt", "Notes for the till\r\n\r\nOpen from 10 to 18\r\n\r\nCall Ana if it breaks\r\n")
+        text("café.txt", "Café con leche descafeinado: 2,00 €\nTé: 1,50 €\n")
+        logo((40, 90, 200))?
+    ]
+    for f in all_messages("basket", ".") { out.push(f.clone()) }
+    out
+}
+
+test "the playground stops at the conflicts it promises, and its answers finish the merge" {
+    provide { std.sys.Host } {
+        let dir = make("")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let shown = std.text.from_utf8_lossy(git(dir, "Ana", ["-c", "core.quotePath=false", "status", "--porcelain"])?.out)
+        let conflicts: Vec<str> = []
+        let clean: Vec<str> = []
+        for l in shown.trim_end().split("\n") {
+            if l[0..2] is "UU" | "AA" | "DU" { conflicts.push(l.clone()) } else { clean.push(l.clone()) }
+        }
+        assert conflicts.len() == 16 && conflicts.contains("AA CONTRIBUTING.md") && conflicts.contains("DU old_labels.py") && conflicts.contains("UU café.txt")
+        assert clean == ["A  invoice.py", "M  text_tools.py"]
+        let hunks: u64 = 0
+        for p in PAGES { hunks += std.sys.Fs.read_text("$dir/messages/$p.txt")?.split("<<<<<<<").len() - 1 }
+        assert hunks == 20
+        // Git merged these two by itself: one well, one not.
+        assert std.sys.Fs.read_text("$dir/text_tools.py")?.contains("text[:1].upper()")
+        assert std.sys.Fs.read_text("$dir/shipping.py")?.contains("def cost(weight, country)") && std.sys.Fs.read_text("$dir/invoice.py")?.contains("cost(order[\"weight\"]))")
+        save(dir, "Ana", [commit("Merge feature", answers()?)])?
+        assert git(dir, "Ana", ["status", "--porcelain"])?.out.is_empty()
+        assert git(dir, "Ana", ["rev-parse", "-q", "--verify", "HEAD^2"])?.code == 0
+    }
+}
+
+priv fn refusal(at: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } { try { make(at)? } catch { Failed { why } => why } }
+
+test "the playground leaves folders with something in them alone" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.temp_dir()}/bloody-meld-test-taken-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all("$dir/empty one")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/mine", "mine\n")?
+        assert refusal(dir).ends_with("isn't empty, so it is left alone") && refusal("$dir/mine").starts_with("Couldn't make")
+        assert std.sys.Fs.list(dir)?.len() == 2 && std.sys.Fs.read_text("$dir/mine")? == "mine\n"
+        assert make("$dir/empty one")?.ends_with("/empty one") && std.sys.Fs.exists("$dir/empty one/.git/MERGE_HEAD")?
+        assert next("/a b/it's").contains("cd '/a b/it'\\''s'\n")
+    }
+}
+
+test "a picture in conflict shows both sides" {
+    provide { std.sys.Host } {
+        let dir = make("")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let a = meld.app.App {}
+        a.begin(meld.cli.parse(["$dir/logo.png"])?)
+        assert a.tabs[a.cur].kind is .Picture
+        let shown = a.tabs[a.cur].pictures.all
+        assert shown.len() == 2 && !a.tabs[a.cur].pictures.same && shown[0].w == 64
+        // The remote side goes first, as in a text conflict: blue, then our red.
+        assert shown[0].pixels[2] == 200 && shown[1].pixels[0] == 200
+        a.clean_up()
+    }
+}

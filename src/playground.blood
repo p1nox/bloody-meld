@@ -1,0 +1,191 @@
+/// A sample repository that stops in the middle of a merge, for trying this program and the ways to
+/// resolve a conflict. What each file should end up as is in `docs/playground.md` and the tests, not
+/// in the repository.
+namespace meld.playground
+
+@derive(Show)
+pub struct Failed { pub why: str }
+
+struct File { path: str, bytes: Vec<u8> = [], gone: bool = false }
+
+/// A commit: why it was made, and the files it changes.
+struct Commit { why: str, files: Vec<File> }
+
+priv fn text(path: str, s: str) -> File { File { path: path.clone(), bytes: std.bytes.of_str(s) } }
+
+priv fn commit(why: str, move files: Vec<File>) -> Commit { Commit { why: why.clone(), files: move files } }
+
+/// A picture in one colour with a pale square in it.
+priv fn logo(color: (u8, u8, u8)) -> File fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for y in 0..64u64 { for x in 0..64u64 {
+        let inside = x >= 20 && x < 44 && y >= 20 && y < 44
+        for c in [color.0, color.1, color.2] { pixels.push(if inside { 240 } else { c }) }
+        pixels.push(255)
+    } }
+    File { path: "logo.png", bytes: image.png_encode(image.Image { w: 64, h: 64, pixels: move pixels })? }
+}
+
+const PAGES: [str; 8] = ["account", "checkout", "delivery", "home", "login", "offers", "product", "search"]
+
+/// The messages of page `n`: three that both sides change in the first four pages, two in the others.
+fn messages(n: u64, word: str, end: str) -> str {
+    let out = "# Messages on the ${PAGES[n]} page\n\n"
+    for s in [("empty", "Your $word is empty"), ("add", "Added to your $word"), ("open", "Go to the $word")] {
+        if s.0 == "open" && n >= 4 { break }
+        out.push("${s.0} = ${s.1}$end\n${s.0}.colour = grey\n${s.0}.size = small\n${s.0}.place = top\n\n")
+    }
+    out
+}
+
+priv fn all_messages(word: str, end: str) -> Vec<File> { [text("messages/${PAGES[n]}.txt", messages(n, word, end)) for n in 0..8u64] }
+
+const README: str = """
+# A sample merge
+
+This is a small shop, in the middle of merging the branch `feature` into `main`. Both branches changed
+the same files. `git log --all --graph` shows why.
+
+| Files | What happened |
+|---|---|
+| prices.py | Both sides changed the same line |
+| stock.py | Both sides added a function in the same place |
+| settings.py | One side changed the layout, the other a value |
+| old_labels.py | One side deleted the file, the other changed it |
+| text_tools.py | One side renamed the file, the other changed it |
+| CONTRIBUTING.md | Both sides added the file |
+| VERSION | Both sides made the same change |
+| shipping.py, checkout.py, invoice.py | One side changed a function, the other added a use of it |
+| windows.txt | Windows line endings |
+| café.txt | Accents, in the name too |
+| logo.png | A picture |
+| messages/ | Twenty conflicts in eight files |
+
+Bring all of it together, then commit. To start again, delete this folder and make a new one.
+"""
+
+priv fn start() -> Vec<Commit> fails { image.Error } {
+    let files: Vec<File> = [
+        text("README.md", README)
+        text(".gitignore", "__pycache__/\n")
+        text("prices.py", "\"\"\"What things cost.\"\"\"\n\n\ndef total(prices):\n    \"\"\"What the customer pays.\"\"\"\n    return sum(prices)\n")
+        text("stock.py", "\"\"\"What is on the shelves.\"\"\"\n\nshelves = {\"tea\": 4, \"coffee\": 0}\n\n\ndef in_stock(item):\n    return shelves.get(item, 0) > 0\n")
+        text("settings.py", "OPENS = {\"mon\": 9, \"tue\": 9, \"wed\": 9, \"thu\": 9, \"fri\": 9}\n")
+        text("old_labels.py", "\"\"\"Prints price labels.\"\"\"\n\n\ndef label(name, price):\n    return f\"{name}: {price}\"\n")
+        text("helpers.py", "\"\"\"Small things done to text.\"\"\"\n\n\ndef shorten(text, size):\n    \"\"\"At most `size` letters of `text`.\"\"\"\n    return text[:size]\n\n\ndef title(text):\n    \"\"\"`text` with a capital letter first.\"\"\"\n    return text[0].upper() + text[1:]\n")
+        text("VERSION", "1.0\n")
+        text("shipping.py", "\"\"\"What sending a parcel costs.\"\"\"\n\n\ndef cost(weight):\n    return 3 + weight\n")
+        text("checkout.py", "from shipping import cost\n\n\ndef pay(order):\n    return order[\"total\"] + cost(order[\"weight\"])\n\n\nif __name__ == \"__main__\":\n    print(pay({\"total\": 20, \"weight\": 2, \"country\": \"ES\"}))\n")
+        text("windows.txt", "Notes for the till\r\n\r\nOpen from 9 to 17\r\n\r\nCall Ana if it breaks\r\n")
+        text("café.txt", "Café con leche: 1,80 €\nTé: 1,50 €\n")
+        logo((130, 130, 130))?
+    ]
+    for f in all_messages("cart", "") { files.push(f.clone()) }
+    [commit("Open the shop", move files)]
+}
+
+/// What was done on `main`.
+priv fn ours() -> Vec<Commit> fails { image.Error } {
+    [
+        commit("Round totals to cents\n\nAdding 0.1 and 0.2 showed 0.30000000000000004 on the receipt.", [text("prices.py", "\"\"\"What things cost.\"\"\"\n\n\ndef total(prices):\n    \"\"\"What the customer pays.\"\"\"\n    return round(sum(prices), 2)\n")])
+        commit("Add a way to put new stock on the shelves", [text("stock.py", "\"\"\"What is on the shelves.\"\"\"\n\nshelves = {\"tea\": 4, \"coffee\": 0}\n\n\ndef in_stock(item):\n    return shelves.get(item, 0) > 0\n\n\ndef restock(item, count):\n    shelves[item] = shelves.get(item, 0) + count\n")])
+        commit("Put each day on its own line\n\nOnly the layout changes, so that later changes are easier to read.", [text("settings.py", "OPENS = {\n    \"mon\": 9,\n    \"tue\": 9,\n    \"wed\": 9,\n    \"thu\": 9,\n    \"fri\": 9,\n}\n")])
+        commit("Remove the old labels\n\nThe till prints its own labels now, and nothing uses these any more.", [File { path: "old_labels.py", gone: true }])
+        commit("Rename helpers.py to text_tools.py\n\nEverything in it is about text.", [File { path: "helpers.py", gone: true }, text("text_tools.py", "\"\"\"Small things done to text.\"\"\"\n\n\ndef shorten(text, size):\n    \"\"\"At most `size` letters of `text`.\"\"\"\n    return text[:size]\n\n\ndef title(text):\n    \"\"\"`text` with a capital letter first.\"\"\"\n    return text[0].upper() + text[1:]\n")])
+        commit("Say how to contribute", [text("CONTRIBUTING.md", "# Contributing\n\nRun the program before you send a change.\n")])
+        commit("Version 1.1", [text("VERSION", "1.1\n")])
+        commit("Charge shipping by country\n\nParcels outside Spain cost 5 more, so cost() needs the country.", [
+            text("shipping.py", "\"\"\"What sending a parcel costs.\"\"\"\n\n\ndef cost(weight, country):\n    return 3 + weight + (0 if country == \"ES\" else 5)\n")
+            text("checkout.py", "from shipping import cost\n\n\ndef pay(order):\n    return order[\"total\"] + cost(order[\"weight\"], order[\"country\"])\n\n\nif __name__ == \"__main__\":\n    print(pay({\"total\": 20, \"weight\": 2, \"country\": \"ES\"}))\n")
+        ])
+        commit("Close an hour later", [text("windows.txt", "Notes for the till\r\n\r\nOpen from 9 to 18\r\n\r\nCall Ana if it breaks\r\n")])
+        commit("Raise the price of coffee to 2,00 €", [text("café.txt", "Café con leche: 2,00 €\nTé: 1,50 €\n")])
+        commit("Try a red logo", [logo((200, 40, 50))?])
+        commit("Say “basket” instead of “cart”\n\nIt is the word our customers use.", all_messages("basket", ""))
+    ]
+}
+
+/// What was done on `feature`.
+priv fn theirs() -> Vec<Commit> fails { image.Error } {
+    [
+        commit("Add VAT to totals\n\nPrices are stored without it. It is 21%.", [text("prices.py", "\"\"\"What things cost.\"\"\"\n\n\ndef total(prices):\n    \"\"\"What the customer pays.\"\"\"\n    return sum(prices) * 1.21\n")])
+        commit("Add a list of what has run out", [text("stock.py", "\"\"\"What is on the shelves.\"\"\"\n\nshelves = {\"tea\": 4, \"coffee\": 0}\n\n\ndef in_stock(item):\n    return shelves.get(item, 0) > 0\n\n\ndef sold_out():\n    return [item for item in shelves if not in_stock(item)]\n")])
+        commit("Open at 11 on Fridays", [text("settings.py", "OPENS = {\"mon\": 9, \"tue\": 9, \"wed\": 9, \"thu\": 9, \"fri\": 11}\n")])
+        commit("Show the currency on labels", [text("old_labels.py", "\"\"\"Prints price labels.\"\"\"\n\n\ndef label(name, price):\n    return f\"{name}: {price} €\"\n")])
+        commit("Don't fail on empty titles", [text("helpers.py", "\"\"\"Small things done to text.\"\"\"\n\n\ndef shorten(text, size):\n    \"\"\"At most `size` letters of `text`.\"\"\"\n    return text[:size]\n\n\ndef title(text):\n    \"\"\"`text` with a capital letter first.\"\"\"\n    return text[:1].upper() + text[1:]\n")])
+        commit("Ask for a reason in each commit", [text("CONTRIBUTING.md", "# Contributing\n\nSay in each commit why you made the change.\n")])
+        commit("Version 1.1", [text("VERSION", "1.1\n")])
+        commit("Add invoices", [text("invoice.py", "from shipping import cost\n\n\ndef lines(order):\n    return [(\"Goods\", order[\"total\"]), (\"Shipping\", cost(order[\"weight\"]))]\n\n\nif __name__ == \"__main__\":\n    print(lines({\"total\": 20, \"weight\": 2, \"country\": \"FR\"}))\n")])
+        commit("Open an hour later", [text("windows.txt", "Notes for the till\r\n\r\nOpen from 10 to 17\r\n\r\nCall Ana if it breaks\r\n")])
+        commit("Say that the coffee is decaf", [text("café.txt", "Café con leche descafeinado: 1,80 €\nTé: 1,50 €\n")])
+        commit("Use the new blue logo\n\nEverybody agreed on this one. It replaces any earlier try.", [logo((40, 90, 200))?])
+        commit("End messages with a full stop", all_messages("cart", "."))
+    ]
+}
+
+/// Runs git without the user's settings, hooks and signing, and without the `GIT_…` variables that
+/// a hook or an alias passes on, which could point at another repository.
+priv fn git(dir: str, who: str, args: [str]) -> meld.vc.Ran needs { std.sys.Process, std.sys.Env } fails { Failed } {
+    let mail = std.text.ascii_lower_str(who)
+    let argv: Vec<str> = ["-i", "PATH=${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"
+        "GIT_AUTHOR_NAME=$who", "GIT_AUTHOR_EMAIL=$mail@example.com", "GIT_COMMITTER_NAME=$who", "GIT_COMMITTER_EMAIL=$mail@example.com"
+        "GIT_AUTHOR_DATE=2026-01-01T12:00:00Z", "GIT_COMMITTER_DATE=2026-01-01T12:00:00Z", "git"]
+    for a in args { argv.push(a.clone()) }
+    try { meld.vc.run("env", dir, argv)? } catch { meld.vc.Failed { why } => fail Failed { why } }
+}
+
+priv fn must(dir: str, who: str, args: [str]) needs { std.sys.Process, std.sys.Env } fails { Failed } {
+    let r = git(dir, who, args)?
+    if r.code == 127 { fail Failed { why: "Git isn't installed" } }
+    if r.code != 0 { fail Failed { why: "git ${args[0]} failed: ${r.said}" } }
+}
+
+priv fn save(dir: str, who: str, commits: [Commit]) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Failed, std.sys.IoError } {
+    for c in commits {
+        for f in c.files {
+            let path = "$dir/${f.path}"
+            if f.gone { std.sys.Fs.remove(path)? } else { std.sys.Fs.write(path, f.bytes)? }
+        }
+        must(dir, who, ["add", "-A"])?
+        must(dir, who, ["commit", "-q", "-m", c.why.clone()])?
+    }
+}
+
+/// Makes the repository in `at`, or in a new temporary folder if that is empty, and says where it is.
+pub fn make(at: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Failed } {
+    let at = if at.is_empty() { "${std.sys.temp_dir()}/bloody-meld-playground-${std.sys.Clock.now()}" } else { at.clone() }
+    try {
+        if std.sys.Fs.exists(at)? && !std.sys.Fs.list(at)?.is_empty() { fail Failed { why: "$at isn't empty, so it is left alone" } }
+        std.sys.Fs.make_dir_all("$at/messages")?
+        let dir = std.sys.Fs.resolve(at)?
+        let (first, main, feature) = (start()?, ours()?, theirs()?)
+        must(dir, "Ana", ["init", "-q", "--template="])?
+        must(dir, "Ana", ["symbolic-ref", "HEAD", "refs/heads/main"])?
+        // These stay, so the user's own hooks, signing and line endings don't get in the way later either.
+        for (key, value) in [("core.hooksPath", "/dev/null"), ("commit.gpgsign", "false"), ("core.autocrlf", "false"), ("user.name", "You"), ("user.email", "you@example.com")] {
+            must(dir, "Ana", ["config", key.clone(), value.clone()])?
+        }
+        save(dir, "Ana", first)?
+        must(dir, "Ana", ["branch", "feature"])?
+        save(dir, "Ana", main)?
+        must(dir, "Ben", ["checkout", "-q", "feature"])?
+        save(dir, "Ben", feature)?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        // It stops at the conflicts with code 1. Any other code means there is no merge to resolve.
+        let r = git(dir, "Ana", ["merge", "feature"])?
+        if r.code != 1 { fail Failed { why: "git merge didn't stop at the conflicts: ${r.said}" } }
+        dir
+    } catch {
+        Failed { why } => fail Failed { why }
+        std.sys.IoError { kind } => fail Failed { why: "Couldn't make $at: $kind" }
+        _ => fail Failed { why: "Couldn't draw the sample picture" }
+    }
+}
+
+/// `path` as one word for a shell.
+priv fn quoted(path: str) -> str { "'${path.replace("'", "'\\''")}'" }
+
+/// What to print once it is made.
+pub fn next(dir: str) -> str {
+    "A sample merge is waiting in $dir\n\n  cd ${quoted(dir)}\n  bloody-meld .     # the files with conflicts; open one with Enter\n  git status        # what is left to do\n\nREADME.md says what happened in each file. To start again, delete the folder and make a new one.\n"
+}
