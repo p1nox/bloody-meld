@@ -120,8 +120,7 @@ test "conflicts: what an agent gets for the playground, while it resolves it and
 
 /// A repository where `main` and `side` both changed line two of `f`, and `side` also added a line.
 fn small() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Failed, std.sys.IoError } {
-    let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-small-${std.sys.Clock.now()}"
-    std.sys.Fs.make_dir_all(dir)?
+    let dir = meld.app.fresh()?
     must(dir, "Ana", ["init", "-q", "--template="])?
     must(dir, "Ana", ["symbolic-ref", "HEAD", "refs/heads/main"])?
     save(dir, "Ana", [commit("Start", [text("f", "1\n2\n3\n4\n5\n6\n7\n")])])?

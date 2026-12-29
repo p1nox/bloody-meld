@@ -77,11 +77,28 @@ pub fn rig(paths: [str]) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env
 
 pub fn line(r: Rig, pane: u64, n: u64) -> str { r.held.app.tabs[r.held.app.cur].file.panes[pane].text.lines[n].clone() }
 
-/// Every piece of text in the window: how far down, how far right, and what it says.
-priv fn pieces(r: Rig) -> Vec<(i64, i64, str)> {
+/// What the last frame draws.
+priv fn frame(r: Rig) -> ui.engine.FrameBuffers {
     let buffers = ui.engine.FrameBuffers.new()
     buffers.ensure_for(r.scene.slab.v.decl, r.scene.slab.shown)
     ui.engine.encode_gpu(r.scene.slab.v.decl, r.scene.slab.shown, ui.tokens.Theme.Dark, mut buffers)
+    buffers
+}
+
+/// Where a colour fills the window: left, top, width and height of each piece.
+pub fn painted(r: Rig, c: ui.Color) -> Vec<[f32; 4]> {
+    let near: fn(f32, f32) -> bool = |a: f32, b: f32| (a - b).abs() < 0.001
+    let out: Vec<[f32; 4]> = []
+    for q in frame(r).quads {
+        let ink = std.simd.f16x4.to_array(q.fill)
+        if near(ink[0].to_f32(), c.r * c.a) && near(ink[1].to_f32(), c.g * c.a) && near(ink[2].to_f32(), c.b * c.a) && near(ink[3].to_f32(), c.a) { out.push(std.simd.f32x4.to_array(q.rect)) }
+    }
+    out
+}
+
+/// Every piece of text in the window: how far down, how far right, and what it says.
+priv fn pieces(r: Rig) -> Vec<(i64, i64, str)> {
+    let buffers = frame(r)
     let bytes = if buffers.text.is_empty() { r.scene.slab.v.decl.bytes.view_of() } else { buffers.text.view_of() }
     let out: Vec<(i64, i64, str)> = []
     for t in buffers.runs {
@@ -120,11 +137,15 @@ pub fn Rig.tap(mut r: Rig, label: str, text: str) needs { std.sys.Fs, std.sys.Pr
     }
 }
 
-/// A fresh folder in the system's temporary folder.
+/// A fresh folder in the system's temporary folder. Two tests can ask in the same microsecond, so
+/// one that is there already isn't taken.
 pub fn fresh() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
-    let dir = "${std.sys.Fs.resolve(std.sys.temp_dir())?}/bloody-meld-test-window-${std.sys.Clock.now()}"
-    std.sys.Fs.make_dir_all(dir)?
-    dir
+    let top = std.sys.Fs.resolve(std.sys.temp_dir())?
+    for _ in 0..100u64 {
+        let dir = "$top/bloody-meld-test-${std.sys.Clock.now()}"
+        if (try std.sys.Fs.create_dir_mode(dir, 0o700)).ok() is .Some(_) { return dir }
+    }
+    fail std.sys.io_of(std.os.EEXIST, top)
 }
 
 /// The top of the first line of text, and the middle of the strip between two panes.

@@ -94,3 +94,67 @@ test "the buttons in the preferences go the way they point" {
         assert r.held.app.prefs.folders.precision_ns == was
     }
 }
+
+test "each kind of change has its colour, and marks show the line, the selection and what was found" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "same\nold word\nsame\nsame\n")?
+        std.sys.write_text("$dir/b", "same\nnew word\nsame\nadded\nsame\n")?
+        let r = rig(["$dir/a", "$dir/b"])
+        let lh = r.held.app.tabs[0].file.line_h
+        for dark in [true, false] {
+            r.held.app.dark = dark
+            // Somewhere else first: twice in the same place is a double click.
+            r.click(300.0, text_y() + lh * 3.5)
+            r.click(400.0, text_y() + lh * 0.5)
+            let p = meld.theme.palette(dark)
+            // The code of both panes starts at the same height, and changes fill the width of their pane.
+            let code: fn(Vec<[f32; 4]>) -> Vec<[f32; 4]> = |all: Vec<[f32; 4]>| [q for q in all if q[2] > 300.0]
+            let top = code(painted(r, p.caret_line))[0][1]
+            let row_of: fn(f32, f32, f32) -> i64 = |y: f32, top: f32, lh: f32| ((y - top) / lh).round().to_i64()
+            assert [row_of(q[1], top, lh) for q in code(painted(r, p.replace))] == [1i64, 1]
+            assert [row_of(q[1], top, lh) for q in code(painted(r, p.insert))] == [3i64]
+            assert code(painted(r, p.conflict)).is_empty()
+            // The words that differ are marked inside the line, on both sides.
+            assert [row_of(q[1], top, lh) for q in painted(r, p.inline)] == [1i64, 1]
+            assert painted(r, p.selection).is_empty() && painted(r, p.found).is_empty()
+            // The current line follows the cursor, in the pane that has it.
+            r.key(.Down, ui.Mods {})
+            let now = code(painted(r, p.caret_line))
+            assert now.len() == 1 && row_of(now[0][1], top, lh) == 1 && now[0][0] < 100.0
+            // One change is current, and its edges are thicker.
+            assert [q[3] for q in code(painted(r, p.replace_line))] == [2.0f32, 2.0, 2.0, 2.0]
+            assert [q[3] for q in code(painted(r, p.insert_line))].all { h => h == 1.0 }
+            // A selection covers what is selected: the rest of this line, and none of the next.
+            r.key(.Home, ui.Mods {})
+            r.key(.Right, ui.Mods { shift: true })
+            r.key(.Right, ui.Mods { shift: true })
+            let picked = painted(r, p.selection)
+            assert picked.len() == 1 && row_of(picked[0][1], top, lh) == 1 && picked[0][3] == lh
+            r.key(.Right, ui.Mods { shift: true })
+            assert (painted(r, p.selection)[0][2] / picked[0][2] - 1.5).abs() < 0.01
+            r.key(.Right, ui.Mods {})
+            assert painted(r, p.selection).is_empty()
+        }
+        // Everything that is found is marked, in the pane that has the cursor.
+        r.press(.Find)
+        r.input(.Commit { text: "same" })
+        assert painted(r, meld.theme.palette(false).found).len() == 3
+    }
+}
+
+test "a conflict is red in all three panes, until it is resolved" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for (name, text) in [("a", "1\nours\n3\n"), ("b", "1\n2\n3\n"), ("c", "1\ntheirs\n3\n")] { std.sys.write_text("$dir/$name", text)? }
+        let r = rig(["$dir/a", "$dir/b", "$dir/c"])
+        let p = meld.theme.palette(r.held.app.dark)
+        let wide: fn(Vec<[f32; 4]>) -> u64 = |all: Vec<[f32; 4]>| [q for q in all if q[2] > 200.0].len()
+        assert wide(painted(r, p.conflict)) == 3 && wide(painted(r, p.replace)) == 0
+        r.held.app.tabs[0].file.push(0, 0, 1, .Replace)
+        r.send(.Tab { ix: 0 })
+        assert wide(painted(r, p.conflict)) == 0 && wide(painted(r, p.replace)) == 2
+    }
+}
