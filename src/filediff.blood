@@ -22,6 +22,10 @@ pub struct Pane {
     pub problem: str = ""
     /// The user locked it.
     pub read_only: bool = false
+    /// A copy from an archive: saving it would change nothing.
+    pub fixed: bool = false
+    /// The encoding the user said the file is in.
+    pub chosen: Option<meld.buffer.Encoding> = .None
     /// Another program changed or removed the file since it was read.
     pub changed: bool = false
     /// Size and date of `target` when it was last looked at.
@@ -121,6 +125,10 @@ priv fn disk_hash(path: str) -> Option<u64> needs { std.sys.Fs } {
 pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
     let pane = Pane { path: path.clone(), target: path.clone(), text: meld.buffer.Text.empty() }
     if path.is_empty() { return pane }
+    if !readable(path) {
+        pane.problem = "This isn't a regular file, so it can't be shown"
+        return pane
+    }
     let bytes = std.sys.Fs.read(path) catch {
         e => {
             pane.problem = "Can't read this file: ${e.kind}"
@@ -139,15 +147,29 @@ pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
     pane
 }
 
+/// Whether reading a file ends: a named pipe waits for someone to write to it. What a shell passes
+/// for `<(command)` is a pipe too, but one that is being written.
+priv fn readable(path: str) -> bool needs { std.sys.Fs } {
+    if path.starts_with("/dev/") || path.starts_with("/proc/") { return true }
+    (try meld.dirdiff.follow(path)).ok().map { move s => s.kind is .File } ?? true
+}
+
 /// Size and date, a cheap sign that a file may have changed.
 priv fn glance(path: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
     (try meld.dirdiff.follow(path)).ok().map { move s => (s.len, s.modified.ns) }
 }
 
 /// Reads the file again as another encoding. Returns whether it is valid in it.
-pub fn Pane.read_as(mut p: Pane, encoding: meld.buffer.Encoding) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn Pane.read_as(mut p: Pane, wanted: meld.buffer.Encoding) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if p.path == "/dev/null" || !readable(p.path) { return false }
     let bytes = std.sys.Fs.read(p.path) catch { _ => return false }
     let now = hash(bytes)
+    let encoding = wanted
+    // Only skip a mark at the start if there is one, and write it back only then.
+    if encoding is .Utf16 { big, bom: _ } {
+        let mark: [u8; 2] = if big { [0xFEu8, 0xFFu8] } else { [0xFFu8, 0xFEu8] }
+        encoding = .Utf16 { big, bom: bytes.len() >= 2 && bytes[0] == mark[0] && bytes[1] == mark[1] }
+    }
     if encoding is .Other { ix } {
         let .Some(plain) = meld.buffer.iconv(bytes, meld.buffer.OTHERS[ix], "UTF-8") else { return false }
         bytes = move plain
@@ -176,7 +198,11 @@ pub fn Pane.detect(mut p: Pane, encodings: str) needs { std.sys.Fs, std.sys.Env,
     }
 }
 
-pub fn Pane.locked(p: Pane) -> bool { p.read_only || !p.problem.is_empty() }
+pub fn Pane.locked(p: Pane) -> bool { p.read_only || p.fixed || !p.problem.is_empty() }
+
+pub fn FileDiff.lock(mut f: FileDiff, pane: u64) {
+    if f.panes[pane].fixed { f.message = "This file is in an archive, so it can't be changed" } else { f.panes[pane].read_only = !f.panes[pane].read_only }
+}
 
 pub fn Pane.modified(p: Pane) -> bool { p.saved != .Some(p.rev) }
 
@@ -268,12 +294,13 @@ pub fn FileDiff.save_as(mut f: FileDiff, pane: u64, path: str) needs { std.sys.F
     f.panes[pane].target = path.clone()
     f.panes[pane].path = path.clone()
     f.panes[pane].label = ""
+    f.panes[pane].fixed = false
     f.panes[pane].disk = disk_hash(path)
     f.panes[pane].saved = .None
 }
 
 /// Reads every file again, dropping edits.
-pub fn FileDiff.reload(mut f: FileDiff) needs { std.sys.Fs } {
+pub fn FileDiff.reload(mut f: FileDiff) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     for i in 0..f.panes.len() { f.read_pane(i) }
     f.undo.clear()
     f.redo.clear()
@@ -281,7 +308,7 @@ pub fn FileDiff.reload(mut f: FileDiff) needs { std.sys.Fs } {
 }
 
 /// Reads one file again, dropping the edits to it but not those to the others.
-pub fn FileDiff.reload_pane(mut f: FileDiff, pane: u64) needs { std.sys.Fs } {
+pub fn FileDiff.reload_pane(mut f: FileDiff, pane: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     f.read_pane(pane)
     f.forget(pane)
     f.compare()
@@ -293,13 +320,23 @@ pub fn FileDiff.forget(mut f: FileDiff, pane: u64) {
     f.redo.retain { e => e.pane != pane }
 }
 
-priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs } {
+priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if f.panes[i].path.is_empty() { return }
+    // The lines they were on may be gone.
+    f.sync.clear()
+    f.loose = [.None; 3]
     let fresh = Pane.load(f.panes[i].path)
     let old = f.panes[i]
+    fresh.chosen = old.chosen
+    if old.chosen is .Some(e) {
+        let _ = fresh.read_as(e)
+    } else if fresh.text.encoding is .Latin1 && old.text.encoding is .Other { ix: _ } {
+        let _ = fresh.read_as(old.text.encoding)
+    }
     fresh.label = old.label.clone()
     fresh.scroll = old.scroll
     fresh.read_only = old.read_only
+    fresh.fixed = old.fixed
     fresh.caret = meld.buffer.clamp(fresh.text.lines, old.caret)
     fresh.anchor = fresh.caret
     if old.target != old.path {
@@ -318,6 +355,8 @@ pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.
     f.sync.clear()
     f.loose = [.None; 3]
     f.language = ""
+    // The other panes are coloured for the old one.
+    for p in mut f.panes { p.ready = .None }
     f.hushed = false
     f.compare()
 }
@@ -357,8 +396,8 @@ pub fn FileDiff.swap(mut f: FileDiff) -> str {
 
 /// The differences between two panes, as `diff -u` prints them.
 pub fn FileDiff.patch(f: FileDiff, from: u64, to: u64) -> str {
-    let a = std.text.join(f.panes[from].text.lines, "\n")
-    let b = std.text.join(f.panes[to].text.lines, "\n")
+    let a = std.text.join(f.panes[from].text.lines, f.panes[from].text.eol.text())
+    let b = std.text.join(f.panes[to].text.lines, f.panes[to].text.eol.text())
     std.text.from_utf8_lossy(diff.format_unified(std.bytes.of_str(a), std.bytes.of_str(b), f.panes[from].name(), f.panes[to].name(), 3).view_of())
 }
 
@@ -457,6 +496,9 @@ pub fn FileDiff.note(f: FileDiff) -> Option<(str, bool)> {
     }
     if !f.changes.is_empty() { return .None }
     if !f.filters.is_empty() && !f.unfiltered { return .Some(("The files are the same, but text filters may be hiding differences", true)) }
+    if f.options.normalizes() || f.options.ignore_blank {
+        for p in f.panes { if p.text.lines != f.panes[0].text.lines { return .Some(("The files differ only in what is ignored: spaces, upper and lower case, or blank lines", false)) } }
+    }
     for p in f.panes {
         if p.text.eol != f.panes[0].text.eol && p.text.lines.len() > 1 {
             return .Some(("The files differ in their line endings only: ${std.text.join([x.text.eol.name() for x in f.panes], ", ")}", false))
@@ -575,13 +617,17 @@ priv fn FileDiff.new_group(mut f: FileDiff) -> u64 {
     f.groups
 }
 
+/// Whether a pane can't be edited, and says why.
+priv fn FileDiff.refuses(mut f: FileDiff, pane: u64) -> bool {
+    if !f.panes[pane].locked() { return false }
+    f.message = if f.panes[pane].problem.is_empty() { "This pane is read-only" } else { f.panes[pane].problem.clone() }
+    true
+}
+
 /// Replaces `count` lines at `at` in `pane`. Every change to a pane's text goes through here.
 priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with: Vec<str>,
     caret: meld.buffer.Pos, group: u64, typing: bool) {
-    if f.panes[pane].locked() {
-        f.message = if f.panes[pane].problem.is_empty() { "This pane is read-only" } else { f.panes[pane].problem.clone() }
-        return
-    }
+    if f.refuses(pane) { return }
     // A pane always has at least one line.
     if with.is_empty() && count == f.panes[pane].text.lines.len() { with.push("") }
     let before = f.panes[pane].caret
@@ -615,6 +661,12 @@ priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with
 
 /// Undoes (or redoes) the last group of edits.
 pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
+    let from = if back { f.undo.view_of() } else { f.redo.view_of() }
+    if from.len > 0 {
+        // A group of edits is always to one pane.
+        let pane = from[from.len - 1].pane
+        if f.refuses(pane) { return }
+    }
     let group: Option<u64> = .None
     loop {
         let popped = if back { (try f.undo.pop()).ok() } else { (try f.redo.pop()).ok() }
@@ -672,6 +724,7 @@ pub fn FileDiff.insert(mut f: FileDiff, text: str) {
 
 /// Deletes the selection, or up to where `by` would move the caret.
 pub fn FileDiff.erase(mut f: FileDiff, by: Move, forward: bool) {
+    if f.refuses(f.focus) { return }
     if f.panes[f.focus].caret == f.panes[f.focus].anchor {
         let target = f.target(by, forward)
         f.panes[f.focus].anchor = target
@@ -917,8 +970,18 @@ pub fn FileDiff.push(mut f: FileDiff, change: u64, from: u64, to: u64, how: How)
 
 priv fn FileDiff.set_all(mut f: FileDiff, pane: u64, move lines: Vec<str>) {
     if lines == f.panes[pane].text.lines { return }
+    // Only what differs, so sync points around it stay where they are. Where those inside end up
+    // isn't known.
+    let old = f.panes[pane].text.lines.len()
+    let least = std.num.min<u64>(old, lines.len())
+    let top: u64 = 0
+    while top < least && lines[top] == f.panes[pane].text.lines[top] { top += 1 }
+    let tail: u64 = 0
+    while tail < least - top && lines[lines.len() - 1 - tail] == f.panes[pane].text.lines[old - 1 - tail] { tail += 1 }
+    if !f.panes[pane].locked() { f.sync.retain { s => s[pane] <= top || s[pane] >= old - tail } }
     let group = f.new_group()
-    f.edit(pane, 0, f.panes[pane].text.lines.len(), move lines, f.panes[pane].caret, group, false)
+    let part = lines.slice(top, lines.len() - tail)
+    f.edit(pane, top, old - tail - top, move part, f.panes[pane].caret, group, false)
     f.compare()
     f.scroll_to(pane, f.panes[pane].scroll)
 }
@@ -973,14 +1036,14 @@ pub fn FileDiff.set_query(mut f: FileDiff, query: str) {
     if f.finder is .None { f.message = "This is not a valid regular expression" }
 }
 
-/// `text` as a pattern that matches only itself.
+/// `text` as a pattern that matches only itself. `\<` and `\>` would mean the edges of a word.
 priv fn literal(text: str) -> str {
     let out = ""
     let i: u64 = 0
     while i < text.len() {
         let one = std.text.next_grapheme(text, i)
         let c = text.byte(i)
-        if c < 128 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ' ' || c == '\t') { out.push("\\") }
+        if c < 128 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ' ' || c == '\t' || c == '<' || c == '>') { out.push("\\") }
         out.push(text[i..one])
         i = one
     }
@@ -1065,6 +1128,7 @@ priv fn FileDiff.swap_text(f: FileDiff, line: str, at: u64) -> str {
 
 /// Replaces the selected match, then selects the next one.
 pub fn FileDiff.replace(mut f: FileDiff) {
+    if f.refuses(f.focus) { return }
     let (from, to) = f.selection(f.focus)
     let line = f.panes[f.focus].text.lines[from.line].clone()
     if from.line == to.line && f.match_in(line, from.col) == .Some((from.col, to.col)) {
@@ -1075,7 +1139,7 @@ pub fn FileDiff.replace(mut f: FileDiff) {
 }
 
 pub fn FileDiff.replace_all(mut f: FileDiff) {
-    if f.finder is .None { return }
+    if f.finder is .None || f.refuses(f.focus) { return }
     let count: u64 = 0
     let lines: Vec<str> = []
     for line in f.panes[f.focus].text.lines {

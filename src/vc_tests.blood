@@ -106,7 +106,7 @@ test "a conflict starts from a clean middle, and is resolved" {
         assert vc.prepared().starts_with("Merge branch 'side'") && !vc.prepared().contains("#")
         let f = vc.compare(0)
         f.start()
-        assert f.panes[1].text.lines == ["1", "base", "3", "4", "5", "six", ""] && f.panes[1].modified()
+        assert f.panes[1].text.lines == ["1", "base", "3", "4", "5", "six", ""] && !f.panes[1].modified()
         assert f.panes[0].text.lines[1] == "theirs" && f.panes[2].text.lines[1] == "ours" && f.conflicts() == 1
         std.sys.write_text("$dir/f", "1\nboth\n3\n4\n5\nsix\n")?
         // Work already done on the file is kept.
@@ -119,7 +119,7 @@ test "a conflict starts from a clean middle, and is resolved" {
 /// Runs a line of shell in a folder, for setting up the repositories below.
 priv fn sh(dir: str, line: str) needs { std.sys.Process } fails { Failed } { let _ = must("sh", dir, ["-c", line.clone()])? }
 
-// The programs are rarely installed on a Mac: the Linux check in docs/plan.md has all of them.
+// Few Macs have these programs, so run the tests on Linux with all of them installed too.
 test "adding, comparing, reverting and committing with the other programs, where installed" {
     provide { std.sys.Host } {
         let here = "export HGUSER=t EMAIL=t@example.com DARCS_EMAIL=t@example.com BRZ_EMAIL=t@example.com;"
@@ -187,5 +187,57 @@ test "one folder of a repository, removing files, and which side is yours" {
         assert clash.compare(0).panes[0].text.lines[0] == "theirs" && clash.compare(0).panes[2].text.lines[0] == "ours"
         clash.show.local_first = true
         assert clash.compare(0).panes[0].text.lines[0] == "ours" && clash.compare(0).panes[2].text.lines[0] == "theirs"
+    }
+}
+
+test "a conflict that was partly solved by hand is left alone" {
+    provide { std.sys.Host } {
+        let dir = repo("half")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let middle = "2\n3\n4\n5\n6\n7\n"
+        sh(dir, "printf 'a\\n${middle.replace("\n", "\\n")}b\\n' > f && git add f && git commit -qm base && git checkout -qb side && sed -i.x 's/a/A1/;s/b/B1/' f && git commit -qam side && git checkout -q main && sed -i.x 's/a/A2/;s/b/B2/' f && git commit -qam main; git merge -q side >/dev/null; rm -f f.x")?
+        let vc = Vc.open(dir, meld.prefs.Git { untracked: false })?
+        assert brief(vc.items) == "f:Conflict" && vc.compare(0).panes[1].text.lines[0] == "a"
+        // The first conflict solved, the second still marked.
+        let text = std.sys.Fs.read_text("$dir/f")?
+        let end = text.find(">>>>>>> side\n")?
+        std.sys.write_text("$dir/f", "mine\n${text[end + 13..text.len()]}")?
+        let f = vc.compare(0)
+        assert f.panes[1].text.lines[0] == "mine" && !f.panes[1].modified()
+        // Git may have been told to write the common version too.
+        sh(dir, "git checkout --conflict=diff3 -q f")?
+        assert vc.compare(0).panes[1].text.lines[0] == "a"
+    }
+}
+
+test "staging and reverting files with two changes, and modes of files with accents" {
+    provide { std.sys.Host } {
+        let dir = repo("two")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "for f in a b c d été out; do echo $$f-1-2-3-4-5-6 > $$f; done; git add -A && git commit -qm one && git mv a moved && echo x >> moved && git rm -q --cached b && git rm -q c && echo n > n && git add n && rm n && chmod +x été")?
+        let vc = Vc.open(dir, meld.prefs.Git {})?
+        assert brief(vc.items) == "b:Deleted c:Deleted moved:Renamed n:Added été:Modified b:Untracked"
+        assert vc.items[4].note == "Mode 100644 → 100755"
+        vc.apply(.Revert, [0])
+        assert vc.message.contains("Unstage") && std.sys.Fs.read_text("$dir/b")?.starts_with("b-1")
+        vc.apply(.Revert, [0, 1, 3])
+        assert vc.message == "Reverted c" && std.sys.Fs.exists("$dir/c")?
+        vc.apply(.Stage, vc.having(["moved", "n", "b"]))
+        assert vc.message == "Staged 4 files" || vc.message == "Staged 3 files"
+        for it in vc.items { assert !it.unstaged || it.path == "été" }
+        // Committing from a folder says what else is staged.
+        std.sys.Fs.make_dir_all("$dir/sub")?
+        std.sys.write_text("$dir/sub/in", "1\n")?
+        assert Vc.open("$dir/sub", meld.prefs.Git {})?.elsewhere == 1 && vc.elsewhere == 0
+    }
+}
+
+test "their side of a Subversion conflict is the highest revision" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        for (name, text) in [("f", "m"), ("f.mine", "mine"), ("f.r9", "nine"), ("f.r10", "ten"), ("f.rst", "no")] { std.sys.write_text("${dir.path()}/$name", text.clone())? }
+        let vc = Vc { system: .Subversion, root: dir.path() }
+        assert vc.sides("f") is .Some(both) && both.1.text.lines[0] == "ten" && both.0.text.lines[0] == "mine"
     }
 }

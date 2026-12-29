@@ -101,10 +101,17 @@ priv fn pictures(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pa
                     return
                 }
                 let (iw, ih) = (one.w.to_f32() * scale, one.h.to_f32() * scale)
-                let at = v.style(ui.Style { pad: ui.Insets { left: (w - iw) / 2.0 + all.x, top: (page - ih) / 2.0 + all.y, right: 0.0, bottom: 0.0 } })
-                v.col("place", ui.Box { w: .Fill, h: .Fill, style: at }) { mut v =>
-                    v.image("picture", ui.Size { w: iw, h: ih }, one.id)
-                    v.describe_image(one.path)
+                // Centred, which works for a picture larger than its pane too. Room on one side moves it to the other.
+                let (x, y) = (all.x * 2.0, all.y * 2.0)
+                let zero: f32 = 0.0
+                let at = v.style(ui.Style { pad: ui.Insets { left: std.num.max<f32>(x, zero), top: std.num.max<f32>(y, zero), right: std.num.max<f32>(-x, zero), bottom: std.num.max<f32>(-y, zero) } })
+                v.row("down", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    v.col("across", ui.Box { w: .Fill, h: .Fixed { pt: ih + y.abs() }, align: .Center }) { mut v =>
+                        v.col("place", ui.Box { w: .Fixed { pt: iw + x.abs() }, h: .Hug, style: at }) { mut v =>
+                            v.image("picture", ui.Size { w: iw, h: ih }, one.id)
+                            v.describe_image(one.path)
+                        }
+                    }
                 }
             }
         }

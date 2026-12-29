@@ -224,3 +224,78 @@ test "text filters hide differences and dim what they hide" {
     f.compare()
     assert f.changes.len() == 1 && f.panes[0].dim.is_empty()
 }
+
+test "a search for brackets finds only brackets" {
+    let f = two("a <b> c\nab<>", "")
+    f.focus = 0
+    f.set_query("<")
+    f.replacement = "("
+    f.replace_all()
+    assert text(f, 0) == "a (b> c\nab(>" && f.message == "Replaced 2"
+}
+
+test "a locked pane stays as it is, whatever is pressed" {
+    let f = two("one\ntwo", "one\n2")
+    f.focus = 0
+    f.place(0, meld.buffer.Pos {}, false)
+    f.insert("x")
+    f.panes[0].read_only = true
+    f.step_history(true)
+    assert text(f, 0) == "xone\ntwo" && f.can_undo() && f.message == "This pane is read-only"
+    f.set_query("o")
+    f.replace_all()
+    assert f.message == "This pane is read-only"
+    f.erase(.Char, false)
+    assert f.panes[0].anchor == f.panes[0].caret
+    f.panes[0].read_only = false
+    f.step_history(true)
+    assert text(f, 0) == "one\ntwo"
+}
+
+test "merging everything keeps sync points outside what changed" {
+    let f = two("a\nb\nc\nd\ne", "a\nX\nY\nc\nd\ne")
+    f.sync = [[0, 0, 0], [1, 1, 0], [4, 5, 0]]
+    f.pull_all(1, 0)
+    assert text(f, 0) == text(f, 1) && f.sync == [[0, 0, 0], [1, 1, 0], [5, 5, 0]]
+}
+
+test "reading a file again: shorter than its sync points, and in the encoding that was chosen" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        let (a, b) = ("${dir.path()}/a", "${dir.path()}/b")
+        std.sys.write_text(a, "1\n2\n3\n4\n")?
+        std.sys.write_text(b, "1\n2\n3\n4\n")?
+        let f = started(FileDiff.open([a.clone(), b.clone()]))
+        f.sync = [[3, 3, 0]]
+        std.sys.write_text(a, "1\n")?
+        f.reload_pane(0)
+        assert text(f, 0) == "1\n" && f.sync.is_empty()
+        // UTF-16 without a mark at the start keeps its first letter, and gets no mark.
+        std.sys.Fs.write(a, b"h\x00i\x00".to_vec())?
+        assert f.panes[0].read_as(.Utf16 { big: false, bom: true }) && text(f, 0) == "hi"
+        f.panes[0].chosen = .Some(f.panes[0].text.encoding)
+        assert f.save(0, true) is .Done && std.sys.Fs.read(a)? == b"h\x00i\x00".to_vec()
+        f.reload()
+        assert text(f, 0) == "hi"
+        let none = Pane.load("/dev/null")
+        assert !none.read_as(.Utf8) && none.locked()
+    }
+}
+
+test "a pipe isn't read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        assert meld.dirdiff.run("mkfifo", ["${dir.path()}/pipe"]) == ""
+        assert Pane.load("${dir.path()}/pipe").locked()
+    }
+}
+
+test "patches keep the line endings of each file" {
+    let f = two("one\ntwo\n", "one\n2\n")
+    f.panes[0].text.eol = .CrLf
+    f.panes[1].text.eol = .CrLf
+    let p = f.patch(0, 1)
+    assert p.contains("\n one\r\n-two\r\n+2\r\n")
+}

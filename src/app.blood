@@ -15,6 +15,8 @@ pub struct Tab {
     pub pictures: meld.picture.Pictures = meld.picture.Pictures {}
     /// The keys go to the commit message rather than to the list.
     pub writing: bool = false
+    /// Files changed since this folder comparison last looked.
+    pub stale: bool = false
     pub message: str = ""
 }
 
@@ -58,8 +60,10 @@ pub enum Act {
     SavePatch { path: str, from: u64, to: u64 }
     Transfer { nodes: Vec<u64>, from: u64, to: u64 }
     Trash { nodes: Vec<u64>, side: u64 }
-    Vc { verb: meld.vc.Verb, items: Vec<u64> }
-    VcTrash { items: Vec<u64> }
+    /// By path: the list can be read again while the question is open.
+    Vc { verb: meld.vc.Verb, paths: Vec<str> }
+    VcTrash { paths: Vec<str> }
+    Commit
     Push
     Reload
     CloseTab { tab: u64 }
@@ -134,8 +138,6 @@ pub struct App {
     pub h: f32 = 800.0
     /// The pointer is held down on text (a selection) or on an overview map.
     pub dragging: bool = false
-    /// Files changed since a folder tab last looked.
-    pub stale: bool = false
     /// Something to say above any tab.
     pub notice: str = ""
     pub recent: Vec<Vec<str>> = []
@@ -194,7 +196,7 @@ pub fn App.open(mut a: App, paths: [str]) -> bool needs { std.sys.Fs, std.sys.Pr
         if dirs + files == 0 { return a.refuse("Choose a file or folder") }
         return a.open_vc(full[0])
     }
-    if dirs > 0 && dirs == full.len() { return a.open_dirs(full.clone(), []) }
+    if dirs > 0 && dirs == full.len() { return a.open_dirs(full.clone(), [], false) }
     if dirs > 0 {
         // As in Meld: a folder next to a file means the file of that name inside it.
         let name = ""
@@ -224,9 +226,9 @@ priv fn App.add_files(mut a: App, paths: [str]) needs { std.sys.Fs, std.sys.Proc
     if pictures { a.add(Tab { kind: .Picture, pictures: meld.picture.open(paths) }) } else { a.add_file(meld.filediff.FileDiff.open(paths)) }
 }
 
-priv fn App.open_dirs(mut a: App, move roots: Vec<str>, move labels: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn App.open_dirs(mut a: App, move roots: Vec<str>, move labels: Vec<str>, read_only: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let d = meld.dirdiff.DirDiff.new(move roots)
-    d.read_only = !labels.is_empty()
+    d.read_only = read_only
     d.labels = move labels
     a.add(Tab { kind: .Dir, dir: move d })
     let t = a.cur
@@ -236,11 +238,12 @@ priv fn App.open_dirs(mut a: App, move roots: Vec<str>, move labels: Vec<str>) -
     true
 }
 
-/// The command that unpacks a file into the folder that follows it, or none.
+/// The command that unpacks a file into the folder that follows it, or none. With an empty
+/// password, `unzip` fails rather than wait for one in the terminal.
 priv fn unpacker(path: str) -> Vec<str> {
     let name = std.text.ascii_lower_str(path)
     for end in [".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst"] { if name.ends_with(end) { return ["tar", "-xf", path.clone(), "-C"] } }
-    for end in [".zip", ".jar"] { if name.ends_with(end) { return ["unzip", "-q", "-o", path.clone(), "-d"] } }
+    for end in [".zip", ".jar"] { if name.ends_with(end) { return ["unzip", "-q", "-o", "-P", "", path.clone(), "-d"] } }
     []
 }
 
@@ -260,12 +263,16 @@ priv fn App.open_archives(mut a: App, paths: [str]) -> bool needs { std.sys.Fs, 
     }
     let labels: Vec<str> = []
     for p in paths { labels.push(p.clone()) }
-    a.open_dirs(move roots, move labels)
+    a.open_dirs(move roots, move labels, true)
 }
 
 /// Removes what this window unpacked.
-pub fn App.clean_up(mut a: App) needs { std.sys.Fs } {
-    for t in a.temps { let _ = try std.sys.Fs.remove_tree(t) }
+pub fn App.clean_up(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    for t in a.temps {
+        // Archives can hold folders that nobody may write to.
+        let _ = meld.dirdiff.run("chmod", ["-R", "u+rwX", t.clone()])
+        let _ = try std.sys.Fs.remove_tree(t)
+    }
     a.temps.clear()
 }
 
@@ -284,11 +291,32 @@ priv fn App.open_vc(mut a: App, path: str) -> bool needs { std.sys.Fs, std.sys.P
     // A single file: straight to its changes since the last commit.
     for i in 0..vc.items.len() {
         if std.path.join(vc.root, vc.items[i].path) == real {
-            a.add_file(vc.compare(i))
+            a.open_item(vc, i)
             return true
         }
     }
     a.refuse("$path has no changes since the last commit")
+}
+
+/// Opens what changed in one file under version control.
+pub fn App.open_item(mut a: App, vc: meld.vc.Vc, item: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let it = vc.items[item]
+    if !meld.picture.is_picture(it.path) || it.kind is .Conflict {
+        a.add_file(vc.compare(item))
+        return
+    }
+    let here = std.path.join(vc.root, it.path)
+    let paths: Vec<str> = [here.clone()]
+    // The window only reads pictures from files.
+    if vc.old_bytes(item) is .Some(bytes) && (try std.r#test.TempDir.with_prefix("bloody-meld")).ok() is .Some(made) {
+        let dir = made.keep()
+        a.temps.push(dir.clone())
+        let old = "$dir/last commit ${(try std.path.file_name(here)).ok() ?? ""}"
+        let _ = try std.sys.Fs.write(old, bytes)
+        paths = if vc.show.local_on_left { [here, old] } else { [old, here] }
+    }
+    paths = [p.clone() for p in paths if (try std.sys.Fs.exists(p)).ok() ?? false]
+    a.add(Tab { kind: .Picture, pictures: meld.picture.open(paths) })
 }
 
 /// Puts text in the commit message of a version control tab.
@@ -330,6 +358,7 @@ pub fn App.add(mut a: App, move tab: Tab) {
         a.tabs.push(move tab)
         a.cur = a.tabs.len() - 1
     }
+    a.finding = false
     a.layout()
 }
 
@@ -346,19 +375,33 @@ pub fn App.add_file(mut a: App, move f: meld.filediff.FileDiff) needs { std.sys.
 pub fn App.compare_all(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let t = a.cur
     if a.tabs[t].kind is .Vc {
-        for i in 0..a.tabs[t].vc.items.len() { if !a.tabs[t].vc.items[i].folder && !(a.tabs[t].vc.items[i].kind is .Normal | .Ignored) { a.add_file(a.tabs[t].vc.compare(i)) } }
+        for i in 0..a.tabs[t].vc.items.len() { if !a.tabs[t].vc.items[i].folder && !(a.tabs[t].vc.items[i].kind is .Normal | .Ignored) {
+            let vc = a.tabs[t].vc.clone()
+            a.open_item(vc, i)
+        } }
     } else {
         while a.tabs[t].dir.scanning() { a.tabs[t].dir.step() }
         for i in 0..a.tabs[t].dir.nodes.len() {
-            if a.tabs[t].dir.nodes[i].state is .Modified && !a.tabs[t].dir.is_dir(i) { a.add_file(a.dir_pair(t, i)) }
+            if a.tabs[t].dir.nodes[i].state is .Modified && !a.tabs[t].dir.is_dir(i) { a.open_pair(t, i) }
         }
     }
     a.cur = t
     a.layout()
 }
 
+/// Opens a file row of a folder tab.
+pub fn App.open_pair(mut a: App, t: u64, node: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let d = a.tabs[t].dir
+    if meld.picture.is_picture(d.nodes[node].name) {
+        let paths = [d.path_of(node, s) for s in 0..d.roots.len() if d.nodes[node].sides[s] is .Some(_)]
+        a.add(Tab { kind: .Picture, pictures: meld.picture.open(paths) })
+    } else {
+        a.add_file(a.dir_pair(t, node))
+    }
+}
+
 /// The comparison a file row of a folder tab opens.
-pub fn App.dir_pair(a: App, t: u64, node: u64) -> meld.filediff.FileDiff needs { std.sys.Fs } {
+priv fn App.dir_pair(a: App, t: u64, node: u64) -> meld.filediff.FileDiff needs { std.sys.Fs } {
     let d = a.tabs[t].dir
     let paths: Vec<str> = []
     for s in 0..d.roots.len() { paths.push(if d.nodes[node].sides[s] is .Some(_) { d.path_of(node, s) } else { "" }) }
@@ -367,7 +410,7 @@ pub fn App.dir_pair(a: App, t: u64, node: u64) -> meld.filediff.FileDiff needs {
         // A side without the file saves to where it would go.
         if paths[s].is_empty() { f.panes[s].target = d.path_of(node, s) }
         if d.read_only {
-            f.panes[s].read_only = true
+            f.panes[s].fixed = true
             f.panes[s].label = std.path.join(d.label(s), d.nodes[node].path)
         }
     }
@@ -455,11 +498,18 @@ pub fn App.banner(a: App) -> Option<(str, str, Cmd)> {
     .None
 }
 
+/// The height of the version control output: less in a low window, so the commit button still fits.
+pub fn App.console(a: App) -> f32 {
+    if !a.prefs.git.console { return 0.0 }
+    let rest = TOOLBAR + TABS + STATUS + FINDBAR + NOTE + meld.fileview.HEADER + (if a.banner() is .Some(_) { BANNER } else { 0.0 }) + 80.0
+    std.num.clamp<f32>(a.h - rest, 0.0, CONSOLE)
+}
+
 /// The height left for rows or lines.
 pub fn App.page(a: App) -> f32 {
     let t = a.tabs[a.cur]
     let bars = TOOLBAR + TABS + STATUS + (if a.finding { FINDBAR } else { 0.0 }) + (if a.banner() is .Some(_) { BANNER } else { 0.0 })
-    let extra = if t.kind is .Vc { NOTE + FINDBAR + (if a.prefs.git.console { CONSOLE } else { 0.0 }) } else { 0.0 }
+    let extra = if t.kind is .Vc { NOTE + FINDBAR + a.console() } else { 0.0 }
     std.num.max<f32>(a.h - bars - extra - meld.fileview.HEADER, 40.0)
 }
 
@@ -537,7 +587,7 @@ pub fn App.save(mut a: App, pane: u64, force: bool) -> bool needs { std.sys.Fs, 
     }
     match result {
         .Done => {
-            a.stale = true
+            for i in 0..a.tabs.len() { a.tabs[i].stale = true }
             return true
         }
         .Failed => {}
@@ -568,18 +618,18 @@ pub fn App.save_tab(mut a: App) -> bool needs { std.sys.Fs, std.sys.Env, std.sys
     true
 }
 
-priv fn App.close(mut a: App, tab: u64) {
+priv fn App.close(mut a: App, tab: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if tab >= a.tabs.len() { return }
     for p in a.tabs[tab].pictures.all { a.dropped.push(p.id) }
     let _ = (try a.tabs.remove(tab)).ok()
     if a.tabs.is_empty() { a.tabs.push(Tab {}) }
     if a.cur > tab || a.cur >= a.tabs.len() { a.cur = std.num.max<u64>(a.cur, 1) - 1 }
     a.finding = false
-    a.layout()
+    a.arrive()
 }
 
 /// Closes a tab, or asks when it has unsaved changes or a merge that is done.
-pub fn App.ask_close(mut a: App, tab: u64) {
+pub fn App.ask_close(mut a: App, tab: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if a.tabs[tab].kind is .File && a.tabs[tab].file.modified() {
         a.cur = tab
         a.layout()
@@ -602,6 +652,10 @@ pub fn App.ask_close(mut a: App, tab: u64) {
 pub fn App.ask_quit(mut a: App, mut cmds: ui.Cmds<Msg>) {
     let n: u64 = 0
     for t in a.tabs { if t.kind is .File && t.file.modified() { n += 1 } }
+    if n == 0 && !a.busy.is_empty() {
+        a.modal = .Confirm { act: .Quit, title: "Stop what is running?", yes: "Quit anyway", other: "", body: "“${a.busy}” isn't done yet. Quitting stops it." }
+        return
+    }
     if n == 0 {
         cmds.quit()
         return
@@ -618,11 +672,21 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
     match act {
         .SaveOver { pane } => { let _ = a.save(pane, true) }
         .SaveAs { pane, path } => {
+            let p = a.tabs[t].file.panes[pane]
+            let (path0, target, label, disk, saved) = (p.path.clone(), p.target.clone(), p.label.clone(), p.disk, p.saved)
             a.tabs[t].file.save_as(pane, path)
-            let _ = a.save(pane, true)
+            if !a.save(pane, true) && a.modal is .None {
+                // It is still the file it was.
+                a.tabs[t].file.panes[pane].path = move path0
+                a.tabs[t].file.panes[pane].target = move target
+                a.tabs[t].file.panes[pane].label = move label
+                a.tabs[t].file.panes[pane].disk = disk
+                a.tabs[t].file.panes[pane].saved = saved
+            }
         }
         .SaveUtf8 { pane } => {
             a.tabs[t].file.panes[pane].text.encoding = .Utf8
+            a.tabs[t].file.panes[pane].chosen = .None
             let _ = a.save(pane, false)
         }
         .SavePatch { path, from, to } => {
@@ -634,8 +698,9 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
         }
         .Transfer { nodes, from, to } => a.tabs[t].dir.transfer(nodes, from, to)
         .Trash { nodes, side } => a.tabs[t].dir.trash(nodes, side)
-        .Vc { verb, items } => a.tabs[t].vc.apply(verb, items)
-        .VcTrash { items } => a.tabs[t].vc.trash(items)
+        .Vc { verb, paths } => a.tabs[t].vc.apply(verb, a.tabs[t].vc.having(paths))
+        .VcTrash { paths } => a.tabs[t].vc.trash(a.tabs[t].vc.having(paths))
+        .Commit => a.commit()
         .Push => a.sync(true)
         .Reload => {
             a.tabs[t].file.reload()
@@ -645,16 +710,15 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
         .Resolve { tab } => {
             if tab < a.tabs.len() && a.tabs[tab].file.resolves is .Some(at) {
                 let (root, path) = at.clone()
-                for i in 0..a.tabs.len() {
-                    if !(a.tabs[i].kind is .Vc) || a.tabs[i].vc.root != root { continue }
-                    a.tabs[i].vc.refresh()
-                    for k in 0..a.tabs[i].vc.items.len() {
-                        if a.tabs[i].vc.items[k].path == path {
-                            a.tabs[i].vc.apply(.Resolve, [k])
-                            break
-                        }
+                match try meld.vc.Vc.open(root, a.prefs.git) {
+                    .Ok(vc) => {
+                        let paths: Vec<str> = [path.clone()]
+                        vc.apply(.Resolve, vc.having(paths))
+                        for i in vc.having(paths) { if vc.items[i].kind is .Conflict { a.notice = "$path is still in conflict: ${vc.message}" } }
                     }
+                    .Err(meld.vc.Failed { why }) => a.notice = why.clone()
                 }
+                for i in 0..a.tabs.len() { if a.tabs[i].kind is .Vc && a.tabs[i].vc.root == root { a.tabs[i].vc.refresh() } }
             }
             a.close(tab)
         }
@@ -666,13 +730,16 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let before = a.modal.start()
+    let (menu, tabs) = (a.menu is .Some(_), a.tabs.len())
     a.handle(move msg, mut cmds)
     let now = a.modal.start()
-    if now != before { cmds.focus(now ?? a.focus_id()) }
+    // What had the keys may be gone: a dialog, a menu or a tab.
+    let gone = (menu && a.menu is .None && !a.finding) || a.tabs.len() < tabs
+    if now != before { cmds.focus(now ?? a.focus_id()) } else if now is .None && gone { cmds.focus(a.focus_id()) }
 }
 
 /// Whether answering yes loses nothing.
-pub fn Act.safe(act: Act) -> bool { act is .Resolve { tab: _ } | .Push }
+pub fn Act.safe(act: Act) -> bool { act is .Resolve { tab: _ } | .Push | .Commit }
 
 /// What takes the keys when a dialog opens: its text field, or the button that loses nothing.
 priv fn Modal.start(m: Modal) -> Option<ui.Id> {
@@ -708,7 +775,9 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         .Fold { row } => {
             if a.tabs[t].kind is .Dir {
                 let rows = a.tabs[t].dir.rows()
+                let was = a.tabs[t].dir.picked()
                 if row < rows.len() { a.tabs[t].dir.toggle(rows[row], !a.tabs[t].dir.nodes[rows[row]].open) }
+                a.tabs[t].dir.repick(was)
             } else {
                 let _ = a.tabs[t].vc.fold(row)
             }
@@ -724,6 +793,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             } else {
                 a.tabs[t].pictures.x -= dx
                 a.tabs[t].pictures.y -= dy
+                a.keep_pictures()
             }
         }
         .Tab { ix } => a.go_to_tab(ix, mut cmds)
@@ -880,18 +950,39 @@ priv fn App.browsed(mut a: App, want: Want, path: str, mut cmds: ui.Cmds<Msg>) n
     }
 }
 
-/// Looks for changes made outside the window.
-priv fn App.poll(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+/// Whether anything changed outside the window that it should show. Called once a second, so that
+/// a window nobody uses doesn't have to be drawn again.
+pub fn App.look_outside(mut a: App) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     a.polls += 1
     let t = a.cur
-    if a.tabs[t].kind is .File && a.tabs[t].file.look_at_disk() { a.layout() }
-    if a.polls % 5 == 0 { a.follow_system() }
-    if a.keep {
-        for args in take_requests() {
+    let dark = a.dark
+    // Asking for the theme starts a program.
+    if a.polls % 10 == 0 { a.follow_system() }
+    let news = a.tabs[t].kind is .File && a.tabs[t].file.look_at_disk()
+    news || a.dark != dark || (a.takes_requests() && !requests().is_empty())
+}
+
+/// Not during a question or a menu: they are about the tab that is open. The other command then
+/// opens a window of its own.
+pub fn App.takes_requests(a: App) -> bool { a.keep && a.modal is .None && a.menu is .None }
+
+/// Shows what changed outside the window, and what other commands asked for.
+priv fn App.poll(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if a.takes_requests() {
+        for name in requests() {
+            let .Some((args, mine)) = take_request(name) else { continue }
+            // A start screen that is being filled in stays.
+            if a.tabs[a.cur].kind is .New && a.tabs[a.cur].paths != ["", "", ""] {
+                a.tabs.push(Tab {})
+                a.cur = a.tabs.len() - 1
+            }
             a.begin(args)
+            // Only now: the command that asked may remove its files when it ends.
+            let _ = try std.sys.Fs.remove(mine)
             cmds.focus(a.focus_id())
         }
     }
+    a.layout()
 }
 
 /// Uses the system's light or dark setting, unless the user chose one.
@@ -926,6 +1017,9 @@ pub fn App.begin(mut a: App, args: meld.cli.Args) needs { std.sys.Fs, std.sys.Pr
             }
             if !args.output.is_empty() { a.tabs[t].file.set_output(args.output) }
         }
+        if a.tabs[t].kind is .Dir && !args.labels.is_empty() {
+            a.tabs[t].dir.labels = [if k < args.labels.len() { args.labels[k].clone() } else { a.tabs[t].dir.label(k) } for k in 0..a.tabs[t].dir.roots.len()]
+        }
         if args.auto_compare && (a.tabs[t].kind is .Dir | .Vc) { a.compare_all() }
     }
     if a.tabs.is_empty() { a.tabs.push(Tab {}) }
@@ -951,27 +1045,36 @@ pub fn hand_over(args: meld.cli.Args) -> bool needs { std.sys.Fs, std.sys.Env, s
     // An open window looks once a second.
     for _ in 0..25u64 {
         std.time.sleep(std.time.millis(100))
-        if !((try std.sys.Fs.exists(path)).ok() ?? false) { return true }
+        if (try std.sys.Fs.exists(path)).ok() ?? false { continue }
+        // Until it has read the files, which may be temporary ones.
+        for _ in 0..300u64 {
+            if !((try std.sys.Fs.exists("$path.taken")).ok() ?? false) { break }
+            std.time.sleep(std.time.millis(100))
+        }
+        return true
     }
     // Taking it back fails if a window took it just now.
     (try std.sys.Fs.remove(path)).ok() is .None
 }
 
-/// Takes what other commands asked for.
-priv fn take_requests() -> Vec<meld.cli.Args> needs { std.sys.Fs, std.sys.Env } {
+/// The files in which other commands ask for something.
+priv fn requests() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let .Some(dir) = meld.prefs.folder() else { return [] }
     let listing = std.sys.Fs.list_lossless("$dir/inbox") catch { _ => return [] }
-    let out: Vec<meld.cli.Args> = []
-    for e in listing.entries {
-        if !e.name.ends_with(".json") { continue }
-        // Renaming it first means only one window can have it.
-        let mine = "$dir/inbox/${e.name}.taken"
-        let _ = std.sys.Fs.rename("$dir/inbox/${e.name}", mine) catch { _ => continue }
-        let text = std.sys.Fs.read_text(mine) catch { _ => "" }
-        if (try std.json.decode<meld.cli.Args>(text)).ok() is .Some(args) { out.push(args.clone()) }
+    ["$dir/inbox/${e.name}" for e in listing.entries if e.name.ends_with(".json")]
+}
+
+/// Takes one request, and says which file to remove when it is done.
+priv fn take_request(path: str) -> Option<(meld.cli.Args, str)> needs { std.sys.Fs } {
+    // Renaming it first means only one window can have it.
+    let mine = "$path.taken"
+    let _ = std.sys.Fs.rename(path, mine) catch { _ => return .None }
+    let text = std.sys.Fs.read_text(mine) catch { _ => "" }
+    let .Some(args) = (try std.json.decode<meld.cli.Args>(text)).ok() else {
         let _ = try std.sys.Fs.remove(mine)
+        return .None
     }
-    out
+    .Some((args.clone(), move mine))
 }
 
 // ---- Tabs and dialogs ----
@@ -995,13 +1098,17 @@ pub fn App.go_to_tab(mut a: App, ix: u64, mut cmds: ui.Cmds<Msg>) needs { std.sy
     if ix >= a.tabs.len() { return }
     a.cur = ix
     a.finding = false
-    if a.tabs[ix].kind is .Vc { a.tabs[ix].vc.refresh() }
-    if a.tabs[ix].kind is .Dir {
-        if a.stale { a.tabs[ix].dir.rescan() }
-        a.stale = false
-    }
-    a.layout()
+    a.arrive()
     cmds.focus(a.focus_id())
+}
+
+/// Brings the tab that is now in front up to date.
+priv fn App.arrive(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let t = a.cur
+    if a.tabs[t].kind is .Vc { a.tabs[t].vc.refresh() }
+    if a.tabs[t].kind is .Dir && a.tabs[t].stale { a.tabs[t].dir.rescan() }
+    a.tabs[t].stale = false
+    a.layout()
 }
 
 priv fn App.compare_new(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
@@ -1126,7 +1233,7 @@ priv fn App.file_msg(mut a: App, move msg: meld.fileview.Msg, mut cmds: ui.Cmds<
         .Open { pane } => {
             if a.tabs[t].file.panes[pane].modified() { a.tabs[t].file.message = "Save or undo the changes in this pane first" } else { a.browse = .Some(.Pane { pane }) }
         }
-        .Lock { pane } => a.tabs[t].file.panes[pane].read_only = !a.tabs[t].file.panes[pane].read_only
+        .Lock { pane } => a.tabs[t].file.lock(pane)
     }
     // Edits can add or remove the line above the panes.
     if a.tabs[t].kind is .File && a.tabs[t].file.page != a.page() { a.layout() }

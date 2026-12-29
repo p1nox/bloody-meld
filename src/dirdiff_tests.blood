@@ -92,3 +92,59 @@ test "a link to a parent folder doesn't loop, and a pipe is never read" {
         assert seen(d) == "up:New f:Same pipe:Error"
     }
 }
+
+test "copying asks about files that aren't listed, keeps links and dates, and never copies into itself" {
+    provide { std.sys.Host } {
+        let top = fresh("copy")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/f", "1")?
+        write("$top/b/other", "1")?
+        assert run("ln", ["-s", "f", "$top/a/link"]) == "" && run("touch", ["-t", "202001010000", "$top/a/f"]) == ""
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        finish(mut d)
+        assert seen(d) == "f:New link:New other:New" && !d.replaces(1, 1)
+        // Made after the scan.
+        write("$top/b/f", "newer")?
+        assert d.replaces(1, 1)
+        d.transfer([1, 2], 0, 1)
+        assert d.message == "Copied 2 items" && std.sys.Fs.read_link("$top/b/link")? == "f"
+        assert follow("$top/a/f")?.modified.ns == follow("$top/b/f")?.modified.ns
+        write("$top/a/in/x", "1")?
+        std.sys.Fs.make_dir_all("$top/a/in/deep")?
+        let e = DirDiff.new(["$top/a", "$top/a/in/deep"])
+        e.rescan()
+        finish(mut e)
+        let at = [n for n in 0..e.nodes.len() if e.nodes[n].path == "in"]
+        e.transfer(at, 0, 1)
+        assert e.message.contains("inside the folder to copy") && !std.sys.Fs.exists("$top/a/in/deep/in")?
+    }
+}
+
+test "folders that can't be read aren't called the same, and new files show without their folder" {
+    provide { std.sys.Host } {
+        let top = fresh("unread")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/sub/new", "1")?
+        write("$top/a/sub/same", "1")?
+        write("$top/b/sub/same", "1")?
+        write("$top/a/unix", "1\n2\n")?
+        write("$top/b/unix", "1\r\n2\r\n")?
+        // Two links to one folder both show what is in it.
+        for s in ["a", "b"] { for l in ["l1", "l2"] { assert run("ln", ["-s", "sub", "$top/$s/$l"]) == "" } }
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        finish(mut d)
+        assert seen(d) == "l1:Modified l2:Modified sub:Modified unix:Filtered"
+        d.show.modified = false
+        d.show.same = false
+        d.toggle(1, true)
+        assert seen(d) == "l1:Modified l1/new:New l2:Modified sub:Modified"
+        let gone = DirDiff.new(["$top/a", "$top/b"])
+        gone.rescan()
+        finish(mut gone)
+        gone.nodes[0].state = .Error
+        gone.nodes[0].problem = "why"
+        assert gone.note().contains("why") && gone.failed()
+    }
+}

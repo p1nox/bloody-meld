@@ -72,9 +72,9 @@ test "a file that changes on disk is noticed, and read again" {
         defer { let _ = try std.sys.Fs.remove_tree(dir) }
         files(dir, "one\n", "two\n")?
         let r = rig(["$dir/a.txt", "$dir/b.txt"])
-        r.send(.Poll)
-        assert r.held.app.banner() is .None
+        assert !r.held.app.look_outside() && r.held.app.banner() is .None
         std.sys.write_text("$dir/b.txt", "three!\n")?
+        assert r.held.app.look_outside()
         r.send(.Poll)
         assert r.held.app.banner() is .Some(b) && b.2 is .Refresh
         r.press(.Refresh)
@@ -160,7 +160,6 @@ test "names that differ in case or accents, and files that only a filter makes e
         let r = rig(["$dir/a", "$dir/b"])
         r.send(.Do(.Flip { flag: .NameCase }))
         r.send(.Do(.Flip { flag: .Accents }))
-        r.send(.Do(.Flip { flag: .FilterFiles }))
         r.send(.Do(.TextFilter { ix: 6 }))
         while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
         let d = r.held.app.tabs[0].dir
@@ -228,7 +227,9 @@ test "archives open as folders, and leave nothing behind" {
         assert r.held.app.modal is .None && r.held.app.tabs[0].dir.message.contains("archive")
         r.press(.Open)
         r.key(.Enter, ui.Mods {})
-        assert line(r, 0, 0) == "a" && r.held.app.tabs[1].file.panes[0].read_only
+        assert line(r, 0, 0) == "a" && r.held.app.tabs[1].file.panes[0].locked()
+        r.send(.Do(.Lock))
+        assert r.held.app.tabs[1].file.panes[0].locked()
         let temp = r.held.app.temps[0].clone()
         r.held.app.clean_up()
         assert !std.sys.Fs.exists(temp)?
@@ -246,7 +247,7 @@ test "pictures, saved comparisons, and other encodings" {
         r.press(.ZoomIn)
         assert r.held.app.tabs[0].pictures.zoom == 1.25
         files(dir, "one\n", "two\n")?
-        std.sys.write_text("$dir/x.meldcmp", "[Comparison]\ntype=File\nuris=file://$dir/a.txt;file://$dir/b.txt;\n")?
+        std.sys.write_text("$dir/x.meldcmp", "[Comparison]\ntype=File\nuris = file://$dir/a.txt;file://$dir/b.txt;\n")?
         r.send(.Do(.NewTab))
         r.send(.Edit { field: .Path1, text: "$dir/x.meldcmp" })
         r.send(.Compare)
@@ -372,5 +373,121 @@ test "a save that fails or isn't sure never counts as saved" {
         r.send(.Submit)
         assert std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n" && r.held.app.tabs[0].file.modified()
         assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+    }
+}
+
+/// A Git repository with a commit of `names`, each changed since.
+priv fn changed(dir: str, names: [str]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    for n in names { std.sys.write_text("$dir/$n", "old\n")? }
+    let setup = "cd '$dir' && git init -q -b main && git config user.name T && git config user.email t@example.com && git config commit.gpgsign false && git add -A && git commit -qm one"
+    assert meld.dirdiff.run("sh", ["-c", setup]) == ""
+    for n in names { std.sys.write_text("$dir/$n", "new\n")? }
+}
+
+test "a question is answered about the file it was asked for, even if the list changes" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        changed(dir, ["b", "c"])?
+        let r = rig([dir.clone()])
+        r.send(.Row { row: 1, side: 0, open: false, pick: .One })
+        r.send(.Do(.Revert))
+        // A pull that ends now lists one more file, before the others.
+        std.sys.write_text("$dir/a", "mine\n")?
+        r.send(.Ran { dir: r.held.app.tabs[0].vc.root.clone(), command: "git pull", ok: true, out: "" })
+        assert r.held.app.tabs[0].vc.items.len() == 3
+        // Nor does another command's request change the tab in front meanwhile.
+        r.held.app.keep = true
+        assert !r.held.app.takes_requests()
+        r.held.app.keep = false
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/b")? == "new\n" && std.sys.Fs.read_text("$dir/c")? == "old\n" && std.sys.Fs.read_text("$dir/a")? == "mine\n"
+    }
+}
+
+test "what is selected stays selected when rows move" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all("$dir/a/sub")?
+        std.sys.Fs.make_dir_all("$dir/b/sub")?
+        for n in ["sub/x", "sub/y", "one", "two", "zed"] { for s in ["a", "b"] { std.sys.write_text("$dir/$s/$n", if n == "zed" { s } else { "" })? } }
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.send(.Row { row: 1, side: 0, open: false, pick: .One })
+        r.send(.Row { row: 3, side: 0, open: false, pick: .Toggle })
+        let names: fn(Rig) -> str = |r: Rig| std.text.join([r.held.app.tabs[0].dir.nodes[n].path.clone() for n in r.held.app.tabs[0].dir.chosen()], " ")
+        assert names(r) == "one zed"
+        r.send(.Fold { row: 0 })
+        assert names(r) == "one zed"
+        r.press(.Refresh)
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        assert names(r) == "one zed"
+        // What is hidden is no longer selected, and nothing takes its place.
+        r.send(.Do(.ShowSame))
+        assert names(r) == "zed"
+    }
+}
+
+test "the keys work after a tab or a menu closes, and a folder tab notices a save" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for s in ["a", "b"] {
+            std.sys.Fs.make_dir_all("$dir/$s")?
+            for n in ["f", "g"] { std.sys.write_text("$dir/$s/$n", s)? }
+        }
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.send(.Row { row: 0, side: 0, open: true, pick: .One })
+        r.press(.MergeAll)
+        r.send(.Do(.MergeRight))
+        r.press(.Save)
+        r.press(.CloseTab)
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        let d = r.held.app.tabs[0].dir
+        assert r.held.app.tabs.len() == 1 && d.nodes[1].state is .Same && d.nodes[2].state is .Modified
+        r.key(.Down, ui.Mods {})
+        assert r.held.app.tabs[0].dir.list.row == 1
+        r.send(.Do(.Menu { which: .View }))
+        r.send(.Do(.ShowNew))
+        r.key(.Up, ui.Mods {})
+        assert r.held.app.tabs[0].dir.list.row == 0
+    }
+}
+
+test "a save under another name that fails changes nothing, and pictures move within their edges" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        files(dir, "one\n", "two\n")?
+        let r = rig(["$dir/a.txt", "$dir/b.txt"])
+        r.send(.Do(.SaveAs))
+        r.send(.Edit { field: .Input, text: "$dir/no/such/folder" })
+        r.send(.Submit)
+        let p = r.held.app.tabs[0].file.panes[0]
+        assert p.path == "$dir/a.txt" && p.target == "$dir/a.txt" && !p.modified() && !r.held.app.tabs[0].file.message.is_empty()
+        std.sys.write_text("$dir/a.ppm", "P3 2 1 255 255 0 0 0 0 255\n")?
+        let q = rig(["$dir/a.ppm", "$dir/a.ppm"])
+        q.send(.Pan { dx: 50.0, dy: 0.0, zoom: false })
+        assert q.held.app.tabs[0].pictures.x == 0.0
+        q.held.app.tabs[0].pictures.zoom = 400.0
+        q.send(.Pan { dx: 5000.0, dy: 0.0, zoom: false })
+        // Two pixels of 400 points, in a pane of 640.
+        assert q.held.app.tabs[0].pictures.x == -80.0
+    }
+}
+
+test "pictures under version control are shown as pictures" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        changed(dir, ["a.ppm"])?
+        assert meld.dirdiff.run("sh", ["-c", "cd '$dir' && echo 'P3 1 1 255 0 0 0' > a.ppm && git commit -qam p && echo 'P3 2 1 255 0 0 0 0 0 0' > a.ppm"]) == ""
+        let r = rig([dir.clone()])
+        r.send(.Row { row: 0, side: 0, open: true, pick: .One })
+        let t = r.held.app.tabs[1].pictures.all.view_of()
+        assert t.len == 2 && t[0].w == 1 && t[1].w == 2
+        r.held.app.clean_up()
     }
 }

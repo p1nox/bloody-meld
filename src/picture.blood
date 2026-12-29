@@ -40,18 +40,30 @@ pub fn open(paths: [str]) -> Pictures needs { std.sys.Fs } {
             out.all.push(move one)
             continue
         } }
-        match (try image.decode(bytes, image.Caps.default())).ok() {
-            .Some(got) => {
+        match try image.decode(bytes, image.Caps.default()) {
+            .Err(.PixelLimit { w, h }) => one.problem = "This picture is too large to show here: $w × $h"
+            .Ok(got) => {
                 one.w = got.w.to_u64()
                 one.h = got.h.to_u64()
                 one.pixels = got.pixels.clone()
             }
-            .None => one.problem = "This isn't a picture that can be shown"
+            .Err(_) => one.problem = "This isn't a picture that can be shown"
         }
         if i == 0 { first = move bytes } else if bytes != first { out.same = false }
         out.all.push(move one)
     }
     out
+}
+
+/// How far the pictures can be moved in panes of this size: until the edge of the largest shows.
+pub fn Pictures.reach(p: Pictures, w: f32, h: f32) -> (f32, f32) {
+    let s = p.scale(w, h)
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    for one in p.all {
+        x = std.num.max<f32>(x, (one.w.to_f32() * s - w) / 2.0)
+        y = std.num.max<f32>(y, (one.h.to_f32() * s - h) / 2.0)
+    }
+    (x, y)
 }
 
 /// How large to draw a picture in a pane.
@@ -70,5 +82,5 @@ test "pictures share one scale" {
     let p = Pictures { all: [Picture { path: "a", w: 200, h: 100 }, Picture { path: "b", w: 50, h: 400 }] }
     assert p.scale(100.0, 100.0) == 0.25 && is_picture("x/Y.PNG") && !is_picture("a.txt")
     p.zoom = 2.0
-    assert p.scale(100.0, 100.0) == 2.0
+    assert p.scale(100.0, 100.0) == 2.0 && p.reach(100.0, 300.0) == (150.0, 250.0)
 }

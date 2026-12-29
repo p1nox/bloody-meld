@@ -24,23 +24,28 @@ priv fn step(p: str, n: str) -> bool {
     if c == '?' { return step(p[1..p.len()], after) }
     if c == '[' && (try p.find_from("]", 2)).ok() is .Some(end) {
         let not = p.byte(1) == '!' || p.byte(1) == '^'
-        return in_set(p[if not { 2 } else { 1 }..end], n.byte(0)) != not && step(p[end + 1..p.len()], after)
+        return in_set(p[if not { 2 } else { 1 }..end], n[0..next]) != not && step(p[end + 1..p.len()], after)
     }
-    if c == '\\' && p.len() > 1 { return p.byte(1) == n.byte(0) && step(p[2..p.len()], n[1..n.len()]) }
+    if c == '\\' && p.len() > 1 {
+        let to = std.text.next_grapheme(p, 1)
+        return n.starts_with(p[1..to]) && step(p[to..p.len()], n[to - 1..n.len()])
+    }
     // Whole letters, so that both strings stay valid text.
     let w = std.text.next_grapheme(p, 0)
     n.starts_with(p[0..w]) && step(p[w..p.len()], n[w..n.len()])
 }
 
-priv fn in_set(set: str, c: u8) -> bool {
+priv fn in_set(set: str, c: str) -> bool {
     let i: u64 = 0
     while i < set.len() {
-        if i + 2 < set.len() && set.byte(i + 1) == '-' {
-            if c >= set.byte(i) && c <= set.byte(i + 2) { return true }
-            i += 3
+        let to = std.text.next_grapheme(set, i)
+        if to + 1 < set.len() && set.byte(to) == '-' {
+            let end = std.text.next_grapheme(set, to + 1)
+            if !(c.cmp(set[i..to]) is .Less) && !(c.cmp(set[to + 1..end]) is .Greater) { return true }
+            i = end
         } else {
-            if c == set.byte(i) { return true }
-            i += 1
+            if c == set[i..to] { return true }
+            i = to
         }
     }
     false
@@ -53,6 +58,10 @@ pub fn hides(filters: [meld.prefs.Filter], name: str) -> bool {
         for p in f.pattern.split(" ") { if !p.is_empty() && glob(p, name) { return true } }
     }
     false
+}
+
+test "names and sets with letters of more than one byte" {
+    assert glob("\\é*", "été") && !glob("\\é", "à") && !glob("[é]", "à") && glob("[à-é]x", "èx") && glob("[!é]", "à") && glob("[a-c]", "b")
 }
 
 // ---- Text ----
@@ -81,14 +90,8 @@ pub fn Text.apply(t: Text, lines: Vec<str>) -> (Vec<str>, Vec<meld.chunks.Span>)
     let cuts: Vec<(u64, u64)> = []
     for m in t.rules {
         for c in m.captures_all(all) {
-            let grouped = false
-            for g in 1..c.len() {
-                if c.get(g) is .Some(s) {
-                    grouped = true
-                    if s.hi > s.lo { cuts.push((s.lo, s.hi)) }
-                }
-            }
-            if !grouped && c.get(0) is .Some(s) && s.hi > s.lo { cuts.push((s.lo, s.hi)) }
+            let first: u64 = if c.len() > 1 { 1 } else { 0 }
+            for g in first..c.len() { if c.get(g) is .Some(s) && s.hi > s.lo { cuts.push((s.lo, s.hi)) } }
         }
     }
     cuts.sort()

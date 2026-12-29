@@ -272,7 +272,7 @@ priv fn header<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Pa
         v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
         small(mut v, p, "open", "Open…", send(.Open { pane: i }))
         if pane.modified() { small(mut v, p, "save", "Save", send(.Save { pane: i })) }
-        if pane.problem.is_empty() {
+        if pane.problem.is_empty() && !pane.fixed {
             small(mut v, p, "lock", if pane.read_only { "✓ Read-only" } else { "Read-only" }, send(.Lock { pane: i }))
             v.describe_switch(pane.read_only)
         }
@@ -317,6 +317,25 @@ priv fn mark<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, text: str, s: Show
         let b = (cells(text, hi, f.look.tab_width) - base).to_f32() * cell_w
         bar(mut v, x0 + a, s.y + k.to_f32() * f.line_h, b - a, f.line_h, c)
     }
+}
+
+/// The bytes of a line that are on screen, with some room before them for a match that starts earlier.
+priv fn seen(f: meld.filediff.FileDiff, text: str, s: Shown, cell_w: f32, w: f32) -> (u64, u64) {
+    let lo: u64 = 0
+    let hi: u64 = 0
+    if s.starts.len() > 1 {
+        let n = s.starts.len()
+        let top = std.num.min<u64>((std.num.max<f32>(-s.y, 0.0) / f.line_h).to_u64(), n - 1)
+        let end = (std.num.max<f32>(f.page - s.y, 0.0) / f.line_h).to_u64() + 1
+        lo = s.starts[top]
+        hi = if end < n { s.starts[end] } else { text.len() + 1 }
+    } else {
+        lo = byte_at(text, f.hscroll / cell_w, f.look.tab_width)
+        hi = byte_at(text, (f.hscroll + w) / cell_w + 1.0, f.look.tab_width) + 1
+    }
+    lo -= std.num.min<u64>(lo, 200)
+    while !text.is_char_boundary(lo) { lo -= 1 }
+    (lo, hi)
 }
 
 /// The first of `marks` on or after a line. They are in line order.
@@ -369,8 +388,10 @@ priv fn code<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Pale
             }
         }
         if finding && i == f.focus {
-            let seek: u64 = 0
-            while f.match_in(lines[l], seek) is .Some(m) {
+            // Only around what is on screen: one line can be a whole file.
+            let (lo, hi) = seen(f, lines[l], s, cell_w, w)
+            let seek = lo
+            while f.match_in(lines[l], seek) is .Some(m) && m.0 < hi {
                 mark(mut v, f, lines[l], s, m.0, m.1, x0, cell_w, p.found)
                 seek = m.1
             }
@@ -505,7 +526,7 @@ priv fn link<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Pale
         v.rect("head", ui.Box { h: .Fixed { pt: HEADER }, style: head })
         let clip = v.style(ui.Style { bg: .Some(p.gutter), clip_children: true })
         v.col("clip", ui.Box { h: .Fill, style: clip }) { mut v =>
-            v.col("strip", ui.Box { h: .Fill }) { mut v =>
+            v.stack("strip", ui.Box { h: .Fill }) { mut v =>
                 let tris: Vec<ui.engine.TriInst> = []
                 let steps: u64 = 12
                 for t in all {
@@ -530,16 +551,19 @@ priv fn link<M>(mut v: ui.View<M>, f: meld.filediff.FileDiff, p: meld.theme.Pale
                         end0 = end1
                     }
                 }
-                v.tris(tris)
-                let font = ui.Font.aligned(14.0, ui.FACE_BOLD, .Center)
-                for t in all {
-                    let c = f.changes[t.change]
-                    let .Some(k) = c.between(i, i + 1) else { continue }
-                    if k.a0 != k.a1 && arrow_y(t.l0, t.l1, f.page) is .Some(y) {
-                        let _ = v.paint_text("→", ui.PaintText { at: ui.Rect.new(2.0, y, ARROW, ARROW), color: p.ui.text, font })
-                    }
-                    if k.b0 != k.b1 && arrow_y(t.r0, t.r1, f.page) is .Some(y) {
-                        let _ = v.paint_text("←", ui.PaintText { at: ui.Rect.new(LINK - ARROW - 2.0, y, ARROW, ARROW), color: p.ui.text, font })
+                // Shapes cover the text of their own node, so the arrows get one above.
+                v.col("bands", ui.Box { h: .Fill }) { mut v => v.tris(tris) }
+                v.col("arrows", ui.Box { h: .Fill }) { mut v =>
+                    let font = ui.Font.aligned(14.0, ui.FACE_BOLD, .Center)
+                    for t in all {
+                        let c = f.changes[t.change]
+                        let .Some(k) = c.between(i, i + 1) else { continue }
+                        if k.a0 != k.a1 && arrow_y(t.l0, t.l1, f.page) is .Some(y) {
+                            let _ = v.paint_text("→", ui.PaintText { at: ui.Rect.new(2.0, y, ARROW, ARROW), color: p.ui.text, font })
+                        }
+                        if k.b0 != k.b1 && arrow_y(t.r0, t.r1, f.page) is .Some(y) {
+                            let _ = v.paint_text("←", ui.PaintText { at: ui.Rect.new(LINK - ARROW - 2.0, y, ARROW, ARROW), color: p.ui.text, font })
+                        }
                     }
                 }
             }

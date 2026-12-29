@@ -58,6 +58,13 @@ pub fn List.select(mut l: List, row: u64, pick: Pick, rows: u64, page: f32) {
     if y + ROW > l.scroll + page { l.scroll = y + ROW - page }
 }
 
+/// Selects these rows and leaves the list where it is.
+pub fn List.set(mut l: List, row: u64, move more: Vec<u64>) {
+    l.row = row
+    l.from = row
+    l.more = move more
+}
+
 pub fn List.has(l: List, row: u64) -> bool { l.row == row || l.more.contains(row) }
 
 /// Every selected row, top to bottom.

@@ -2,12 +2,11 @@
 namespace meld
 
 priv fn shell(a: meld.app.App, mut sh: ui.app.Shell<ui.app.Main, meld.app.Msg>) {
-    let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: a.prefs.width, h: a.prefs.height }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask }
+    let kind: ui.app.WindowKind = .Standard { initial_size: ui.Size { w: a.prefs.width, h: a.prefs.height }, min: .Some(ui.Size { w: 980.0, h: 420.0 }), close: .Ask, tabbed: true }
     sh.window_with(ui.app.MAIN, "${a.tabs[a.cur].title()} – Bloody Meld", ui.app.WindowSpec { kind, theme: if a.dark { .Dark } else { .Light } })
     sh.on_close(.Do(.Quit))
     sh.on_change { i => .Resize { w: i.w, h: i.h } }
     sh.on_quit(.Do(.Quit))
-    sh.every("poll", std.time.seconds(1), .Poll)
     // A timer rather than direct messages, so the window can draw and take input during a scan.
     if a.tabs[a.cur].kind is .Dir && a.tabs[a.cur].dir.scanning() { sh.every("scan", std.time.millis(1), .Tick) }
     // Each turn of the main loop looks whether the command that is running is done.
@@ -93,12 +92,15 @@ pub fn main() -> u8 {
         // Before any window opens, see if there is one already.
         if args.newtab && !args.tabs.is_empty() && meld.app.hand_over(args) { return 0 }
         let (prefs, problem) = meld.prefs.load()
-        let a = start(args, move prefs, true)
+        let a = start(args, move prefs, !args.render)
         a.notice = move problem
         a.layout()
         defer a.clean_up()
         let r = ui.app.Runner.open<ui.app.Main, meld.app.Msg>()
         defer r.close()
+        // Without anything to do, look around once a second.
+        r.set_idle_wait_ms(1000)
+        let looked: u64 = 0
         let code: u8 = 0
         let started = false
         let font = ""
@@ -112,6 +114,11 @@ pub fn main() -> u8 {
             if !started {
                 started = true
                 let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: a.cur }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
+            }
+            let now = std.sys.Clock.now()
+            if now < looked || now - looked >= 1_000_000_000 {
+                looked = now
+                if a.look_outside() { let _ = r.send(mut a, ui.app.MAIN, .Poll, |mut s, move m, mut cmds| s.on(move m, mut cmds)) }
             }
             let host = r.window_handle(ui.app.MAIN)
             if a.copied is .Some(text) {
@@ -177,7 +184,8 @@ pub fn main() -> u8 {
                 a.job = .None
             }
             if move std.mem.replace(mut running, .None) is .Some(run) {
-                let state = try run.child.wait_within(0)
+                // With no wait at all it wouldn't read what the command prints, and a full pipe stops it.
+                let state = try run.child.wait_within(1_000_000)
                 if state is .Ok(.None) {
                     swap(mut running, move run)
                 } else {
@@ -192,7 +200,7 @@ pub fn main() -> u8 {
             .Some(run) => stop(move run)
             .None => {}
         }
-        if code == 0 {
+        if code == 0 && a.keep {
             // Another window may have changed the settings since: only add the size to them.
             let (now, _problem) = meld.prefs.load()
             now.width = a.w

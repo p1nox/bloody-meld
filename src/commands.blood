@@ -24,7 +24,7 @@ pub fn shortcuts() -> Vec<(ui.KeyIn, ui.Mods, Cmd)> {
         (.PageDown, alt, .NextPane), (.PageUp, alt, .PrevPane), (.Char { ch: 'r' }, ctl, .Refresh), (.F { n: 5 }, none, .Refresh)
         (.Char { ch: 'n' }, ctl, .NewTab), (.Char { ch: 't' }, ctl, .NewTab), (.Char { ch: 'w' }, ctl, .CloseTab)
         (.PageDown, ctl, .NextTab), (.PageUp, ctl, .PrevTab), (.Char { ch: 'q' }, ctl, .Quit), (.F { n: 11 }, none, .Fullscreen)
-        (.Char { ch: '=' }, ctl, .ZoomIn), (.Char { ch: '+' }, shift, .ZoomIn), (.Char { ch: '-' }, ctl, .ZoomOut), (.Char { ch: '0' }, ctl, .ZoomReset)
+        (.Char { ch: '=' }, ctl, .ZoomIn), (.Char { ch: '=' }, shift, .ZoomIn), (.Char { ch: '+' }, ctl, .ZoomIn), (.Char { ch: '+' }, shift, .ZoomIn), (.Char { ch: '-' }, ctl, .ZoomOut), (.Char { ch: '0' }, ctl, .ZoomReset)
         (.Char { ch: 'm' }, if on_mac() { shift } else { ctl }, .Commit), (.Char { ch: 'o' }, shift, .OpenOutside)
         (.Char { ch: ',' }, ctl, .Prefs), (.F { n: 1 }, none, .Keys), (.F { n: 9 }, none, .Flip { flag: .Map }), (.F { n: 10 }, none, .Menu { which: .More })
     ]
@@ -197,7 +197,7 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
         .Encodings => {
             let now = t.file.panes[t.file.focus].text.encoding
             let out: Vec<Entry> = [Entry { label: "Read ${meld.fileview.tail(t.file.panes[t.file.focus].name(), 30)} again as" }]
-            for i in 0..encodings().len() { out.push(ticked(encodings()[i].name(), .ReadAs { ix: i }, encodings()[i] == now)) }
+            for i in 0..encodings().len() { out.push(ticked(encodings()[i].name(), .ReadAs { ix: i }, encodings()[i].name() == now.name())) }
             out
         }
     }
@@ -285,6 +285,8 @@ pub fn App.move_menu(mut a: App, down: bool) {
 // ---- Commands ----
 
 pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    // Leaving is fine from a dialog that asks nothing.
+    if c is .Quit && a.modal is .About | .Line | .Path { pane: _ } | .Patch { from: _, to: _ } { a.modal = .None }
     if !(a.modal is .None) { return }
     let t = a.cur
     match c {
@@ -408,6 +410,17 @@ pub fn App.zoom_pictures(mut a: App, by: f32) {
     if n == 0 { return }
     let now = a.tabs[t].pictures.scale(a.w / n.to_f32(), a.page())
     a.tabs[t].pictures.zoom = std.num.clamp<f32>(now * by, 0.02, 40.0)
+    a.keep_pictures()
+}
+
+/// Keeps some of the pictures in view.
+pub fn App.keep_pictures(mut a: App) {
+    let t = a.cur
+    let n = std.num.max<u64>(a.tabs[t].pictures.all.len(), 1)
+    let (w, h) = (a.w / n.to_f32(), a.page())
+    let (x, y) = a.tabs[t].pictures.reach(w, h)
+    a.tabs[t].pictures.x = std.num.clamp<f32>(a.tabs[t].pictures.x, -x, x)
+    a.tabs[t].pictures.y = std.num.clamp<f32>(a.tabs[t].pictures.y, -y, y)
 }
 
 /// How far apart two dates may be, in the steps the preferences offer.
@@ -549,14 +562,18 @@ priv fn App.run_file(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys
         .CopyLeftDown => a.push_current(focus, focus.wrapping_sub(1), .CopyBelow)
         .CopyRightUp => a.push_current(focus, focus + 1, .CopyAbove)
         .CopyRightDown => a.push_current(focus, focus + 1, .CopyBelow)
-        .DeleteChange => a.push_current(focus, if focus == 0 { 1 } else { focus - 1 }, .Delete)
+        .DeleteChange => {
+            // The middle pane may have a change with only one of its neighbours.
+            let right = focus == 0 || (focus == 1 && a.tabs[t].file.current() is .Some(i) && a.tabs[t].file.changes[i].left is .None)
+            a.push_current(focus, if right { focus + 1 } else { focus - 1 }, .Delete)
+        }
         .MergeAll => a.tabs[t].file.merge_all()
         .MergeLeft => if focus > 0 { a.tabs[t].file.pull_all(focus - 1, focus) }
         .MergeRight => if focus + 1 < a.tabs[t].file.panes.len() { a.tabs[t].file.pull_all(focus + 1, focus) }
         .Sync => a.tabs[t].file.toggle_sync()
         .ClearSync => a.tabs[t].file.clear_sync()
         .Link => a.tabs[t].file.linked = !a.tabs[t].file.linked
-        .Lock => a.tabs[t].file.panes[focus].read_only = !a.tabs[t].file.panes[focus].read_only
+        .Lock => a.tabs[t].file.lock(focus)
         .Swap => {
             let why = a.tabs[t].file.swap()
             if !why.is_empty() { a.tabs[t].file.message = move why }
@@ -578,8 +595,9 @@ priv fn App.run_file(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys
             let encoding = encodings()[ix]
             if a.tabs[t].file.panes[focus].read_as(encoding) {
                 a.tabs[t].file.forget(focus)
+                a.tabs[t].file.panes[focus].chosen = .Some(encoding)
+                a.tabs[t].file.clear_sync()
                 a.tabs[t].file.message = "Read as ${encoding.name()}"
-                a.tabs[t].file.compare()
             } else {
                 a.tabs[t].file.message = "This file isn't in ${encoding.name()}"
             }
@@ -637,9 +655,13 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             a.tabs[t].dir.hushed = false
             a.tabs[t].dir.rescan()
         }
-        .ShowSame => a.tabs[t].dir.show.same = !a.tabs[t].dir.show.same
-        .ShowModified => a.tabs[t].dir.show.modified = !a.tabs[t].dir.show.modified
-        .ShowNew => a.tabs[t].dir.show.new = !a.tabs[t].dir.show.new
+        .ShowSame | .ShowModified | .ShowNew => {
+            let was = a.tabs[t].dir.picked()
+            if c is .ShowSame { a.tabs[t].dir.show.same = !a.tabs[t].dir.show.same }
+            if c is .ShowModified { a.tabs[t].dir.show.modified = !a.tabs[t].dir.show.modified }
+            if c is .ShowNew { a.tabs[t].dir.show.new = !a.tabs[t].dir.show.new }
+            a.tabs[t].dir.repick(was)
+        }
         .SelectAll => a.select_rows()
         .NextChange => a.tabs[t].dir.next_change(true)
         .PrevChange => a.tabs[t].dir.next_change(false)
@@ -652,7 +674,11 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
         }
         .FindNext => a.tabs[t].dir.find(true)
         .FindPrev => a.tabs[t].dir.find(false)
-        .ExpandAll | .CollapseAll => a.tabs[t].dir.toggle_all(a.tabs[t].dir.current() ?? 0, c is .ExpandAll)
+        .ExpandAll | .CollapseAll => {
+            let was = a.tabs[t].dir.picked()
+            a.tabs[t].dir.toggle_all(a.tabs[t].dir.current() ?? 0, c is .ExpandAll)
+            a.tabs[t].dir.repick(was)
+        }
         .Swap => {
             if n != 2 { return }
             a.tabs[t].dir.roots.swap(0, 1)
@@ -670,24 +696,30 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             let .Some(mark) = a.tabs[t].dir.mark else { return }
             // Each keeps its side of the window.
             let paths = if mark.1 <= side { [mark.0.clone(), at.0.clone()] } else { [at.0.clone(), mark.0.clone()] }
-            if a.open(paths) {
-                cmds.focus(a.focus_id())
+            // Files from an archive are copies: not to be changed, nor offered again later.
+            let (keep, fixed) = (a.keep, a.tabs[t].dir.read_only)
+            if fixed { a.keep = false }
+            let opened = a.open(paths)
+            a.keep = keep
+            if !opened { return }
+            if fixed {
+                let now = a.cur
+                a.tabs[now].dir.read_only = true
+                for p in mut a.tabs[now].file.panes { p.fixed = true }
             }
+            cmds.focus(a.focus_id())
             return
         }
         .Open => {
             let .Some(node) = a.tabs[t].dir.current() else { return }
             if a.tabs[t].dir.is_dir(node) {
+                let was = a.tabs[t].dir.picked()
                 a.tabs[t].dir.toggle(node, !a.tabs[t].dir.nodes[node].open)
+                a.tabs[t].dir.repick(was)
                 a.layout()
                 return
             }
-            if meld.picture.is_picture(a.tabs[t].dir.nodes[node].name) {
-                let paths = [a.tabs[t].dir.path_of(node, s) for s in 0..n if a.tabs[t].dir.nodes[node].sides[s] is .Some(_)]
-                a.add(Tab { kind: .Picture, pictures: meld.picture.open(paths) })
-            } else {
-                a.add_file(a.dir_pair(t, node))
-            }
+            a.open_pair(t, node)
             cmds.focus(a.focus_id())
             return
         }
@@ -702,9 +734,11 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             let over = [i for i in nodes if a.tabs[t].dir.replaces(i, to)]
             if !over.is_empty() {
                 let what = if over.len() == 1 { a.tabs[t].dir.path_of(over[0], to) } else { "${over.len()} files and folders" }
+                let hidden = false
+                for f in a.tabs[t].dir.names { if f.on { for i in over { if a.tabs[t].dir.is_dir(i) { hidden = true } } } }
                 a.modal = .Confirm {
                     act: .Transfer { nodes: move nodes, from: side, to }, title: "Replace what is there?", yes: "Replace", other: ""
-                    body: "Copying replaces $what${if over.len() == 1 && !a.tabs[t].dir.is_dir(over[0]) { "" } else { ", and files of the same name inside folders" }}."
+                    body: "Copying replaces $what${if over.len() == 1 && !a.tabs[t].dir.is_dir(over[0]) { "" } else { ", and files of the same name inside folders" }}.${if hidden { " Files that the name filters leave out are copied too." } else { "" }}"
                 }
                 return
             }
@@ -736,6 +770,14 @@ pub fn Tab.note(t: Tab) -> str {
     std.text.join(t.file.panes[0].text.lines, "\n").trim().clone()
 }
 
+pub fn App.commit(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let t = a.cur
+    let text = a.tabs[t].note()
+    if !a.tabs[t].vc.commit(text) { return }
+    if a.keep { meld.prefs.remember_message(text) }
+    a.set_note(t, "")
+}
+
 priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let t = a.cur
     match c {
@@ -744,10 +786,12 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
             a.tabs[t].vc.refresh()
         }
         .Commit => {
-            let text = a.tabs[t].note()
-            if a.tabs[t].vc.commit(text) {
-                if a.keep { meld.prefs.remember_message(text) }
-                a.set_note(t, "")
+            let n = a.tabs[t].vc.elsewhere
+            if n == 0 || a.tabs[t].note().is_empty() { a.commit() } else {
+                a.modal = .Confirm {
+                    act: .Commit, title: "Commit more than this folder?", yes: "Commit all of it", other: ""
+                    body: "${if n == 1 { "One file" } else { "$n files" }} outside ${a.tabs[t].vc.sub} ${if n == 1 { "is" } else { "are" }} staged too, and will be in the same commit."
+                }
             }
         }
         .Message { ix } => if ix < a.messages.len() {
@@ -777,7 +821,8 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
                 a.tabs[t].vc.message = "This is a folder, so there is nothing to compare"
                 return
             }
-            a.add_file(a.tabs[t].vc.compare(item))
+            let vc = a.tabs[t].vc.clone()
+            a.open_item(vc, item)
             cmds.focus(a.focus_id())
             return
         }
@@ -785,13 +830,14 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     }
     let items = a.tabs[t].vc.chosen()
     if items.is_empty() { return }
+    let paths = [a.tabs[t].vc.items[i].path.clone() for i in items]
     let what = if items.len() == 1 { a.tabs[t].vc.items[items[0]].path.clone() } else { "${items.len()} files" }
     match c {
         .Stage => a.tabs[t].vc.apply(.Stage, items)
         .Unstage => a.tabs[t].vc.apply(.Unstage, items)
         .Resolve => a.tabs[t].vc.apply(.Resolve, items)
         .Remove => a.modal = .Confirm {
-            act: .Vc { verb: .Remove, items: move items }, title: "Remove from the project?", yes: "Remove", other: ""
+            act: .Vc { verb: .Remove, paths: move paths }, title: "Remove from the project?", yes: "Remove", other: ""
             body: "$what will be deleted here, and in the next commit."
         }
         .Revert | .DeleteChange => {
@@ -800,11 +846,11 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
                 return
             }
             a.modal = .Confirm {
-                act: .Vc { verb: .Revert, items: move items }, title: "Throw away these changes?", yes: "Revert", other: ""
+                act: .Vc { verb: .Revert, paths: move paths }, title: "Throw away these changes?", yes: "Revert", other: ""
                 body: "$what: back to the last commit. This can't be undone."
             }
         }
-        .Trash => a.modal = .Confirm { act: .VcTrash { items: move items }, title: "Move to the trash?", yes: "Move to trash", other: "", body: what }
+        .Trash => a.modal = .Confirm { act: .VcTrash { paths: move paths }, title: "Move to the trash?", yes: "Move to trash", other: "", body: what }
         _ => {}
     }
     a.layout()

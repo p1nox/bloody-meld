@@ -40,6 +40,8 @@ pub struct Vc {
     /// How many commits the other side of a push doesn't have, in words.
     pub waiting: str = ""
     pub items: Vec<Item> = []
+    /// How many staged files are outside `sub`: Git commits those too.
+    pub elsewhere: u64 = 0
     pub rows: Vec<Row> = []
     /// Folders of the tree that are closed.
     pub closed: Vec<str> = []
@@ -176,6 +178,7 @@ pub fn Vc.refresh(mut vc: Vc) needs { std.sys.Fs, std.sys.Process } {
     }
     let show = vc.show
     let sub = vc.sub.clone()
+    vc.elsewhere = [it.path.clone() for it in found if it.staged && !sub.is_empty() && it.path != sub && !it.path.starts_with("$sub/")].len()
     vc.items = [it.clone() for it in found if (sub.is_empty() || it.path == sub || it.path.starts_with("$sub/")) && match it.kind {
         .Untracked => show.untracked, .Normal => show.normal, .Ignored => show.ignored
         .Conflict => true, _ => show.modified || it.staged
@@ -200,7 +203,7 @@ priv fn Vc.read(vc: Vc) -> Vec<Item> needs { std.sys.Fs, std.sys.Process } fails
             let modes = try { std.text.from_utf8_lossy(git(r, ["-c", "core.quotePath=false", "diff", "HEAD", "--summary"])?) } catch { Failed { why: _ } => "" }
             for line in modes.lines() {
                 if !line.starts_with(" mode change ") || line.len() < 31 { continue }
-                for it in mut items { if it.path == line[31..line.len()] { it.note = "Mode ${line[13..19]} → ${line[23..29]}" } }
+                for it in mut items { if it.path == line[30..line.len()] { it.note = "Mode ${line[13..19]} → ${line[23..29]}" } }
             }
         }
         .Mercurial => {
@@ -217,7 +220,14 @@ priv fn Vc.read(vc: Vc) -> Vec<Item> needs { std.sys.Fs, std.sys.Process } fails
             items = svn_items(std.text.from_utf8_lossy(must(p, r, args)?))
             for it in mut items { it.folder = (try std.sys.Fs.stat(std.path.join(r, it.path))).ok().map { move s => s.kind is .Dir } ?? false }
         }
-        .Bazaar => items = bzr_items(std.text.from_utf8_lossy(must(p, r, ["status", "-S", "--no-pending"])?))
+        .Bazaar => {
+            items = bzr_items(std.text.from_utf8_lossy(must(p, r, ["status", "-S", "--no-pending"])?))
+            // It puts an @ after the name of a link.
+            for it in mut items { if it.path.ends_with("@") && !has(r, it.path) {
+                it.path = it.path[0..it.path.len() - 1].clone()
+                if it.from.ends_with("@") { it.from = it.from[0..it.from.len() - 1].clone() }
+            } }
+        }
         // Darcs reports "no changes" as a failure.
         .Darcs => items = darcs_items(std.text.from_utf8_lossy(run(p, r, ["whatsnew", "-sl", "--machine-readable"])?.out))
         // A dry run of an update lists every file that isn't up to date.
@@ -226,6 +236,9 @@ priv fn Vc.read(vc: Vc) -> Vec<Item> needs { std.sys.Fs, std.sys.Process } fails
             if ran.code != 0 && ran.out.is_empty() { fail Failed { why: ran.said.clone() } }
             items = cvs_items(std.text.from_utf8_lossy(ran.out))
             items.retain { it => !(it.kind is .Normal) }
+            // Missing here, or only newer in the repository: that isn't a change of yours.
+            let there = [it.path.clone() for it in items if it.kind is .Deleted && has(r, it.path)]
+            items.retain { it => !there.contains(it.path) }
         }
     }
     if vc.show.normal && vc.system is .Git | .Bazaar | .Darcs {
@@ -276,7 +289,7 @@ priv fn parse(out: [u8]) -> Vec<Item> {
             i += 1
         }
         let conflict = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')
-        let kind: Kind = if conflict { .Conflict } else if x == 'D' || y == 'D' { .Deleted } else if x == 'A' || y == 'A' { .Added } else if x == 'R' || y == 'R' || x == 'C' { .Renamed } else { .Modified }
+        let kind: Kind = if conflict { .Conflict } else if x == 'A' { .Added } else if x == 'R' || x == 'C' { .Renamed } else if x == 'D' || y == 'D' { .Deleted } else if y == 'A' { .Added } else if y == 'R' { .Renamed } else { .Modified }
         items.push(Item { path: move path, from: move from, kind, staged: !conflict && x != ' ', unstaged: conflict || y != ' ' })
     }
     items
@@ -312,7 +325,10 @@ priv fn svn_items(out: str) -> Vec<Item> {
     for i in 1..entries.len() {
         let e = entries[i].clone()
         let path = attribute(e, "path=\"")
+        let props = attribute(e, "props=\"")
         let kind: Kind = match attribute(e, "item=\"") {
+            "normal" if props == "modified" => .Modified
+            "normal" if props == "conflicted" => .Conflict
             "added" => .Added, "deleted" | "missing" => .Deleted, "modified" | "replaced" | "obstructed" => .Modified
             "conflicted" => .Conflict, "ignored" => .Ignored, "unversioned" => .Untracked, "normal" => .Normal
             // Properties changed, but not the file.
@@ -322,7 +338,7 @@ priv fn svn_items(out: str) -> Vec<Item> {
         if path == "." || path.is_empty() { continue }
         let it = item(path, kind)
         let rev = attribute(e, "revision=\"")
-        if !rev.is_empty() { it.note = "Revision $rev" }
+        if !rev.is_empty() { it.note = "Revision $rev${if props == "modified" { ", properties changed" } else { "" }}" }
         items.push(move it)
     }
     items
@@ -511,12 +527,12 @@ priv fn Vc.show_old(vc: Vc, path: str) -> Vec<str> {
         .Subversion => ["cat", "-r", "BASE", "--", vc.system.exact(path)]
         .Bazaar => ["cat", "-r", "-1", "--", path.clone()]
         .Darcs => ["show", "contents", "--", path.clone()]
-        .Cvs => ["-Q", "update", "-p", "--", path.clone()]
+        .Cvs => ["-Q", "update", "-p", "-r", "BASE", "--", path.clone()]
     }
 }
 
 /// Both sides of a conflict: ours and theirs. `.None` when the program doesn't keep them.
-priv fn Vc.sides(vc: Vc, path: str) -> Option<(meld.filediff.Pane, meld.filediff.Pane)> needs { std.sys.Fs, std.sys.Process } {
+pub fn Vc.sides(vc: Vc, path: str) -> Option<(meld.filediff.Pane, meld.filediff.Pane)> needs { std.sys.Fs, std.sys.Process } {
     let (mine, other) = ("$path (local)", "$path (remote)")
     match vc.system {
         .Git => .Some((vc.old_pane(["show", ":2:$path"], mine), vc.old_pane(["show", ":3:$path"], other)))
@@ -527,14 +543,18 @@ priv fn Vc.sides(vc: Vc, path: str) -> Option<(meld.filediff.Pane, meld.filediff
             let dir = (try std.path.parent(full)).ok() ?? ""
             let name = (try std.path.file_name(full)).ok() ?? ""
             let near = [e.name.clone() for e in (try std.sys.Fs.list_lossless(dir)).ok()?.entries if e.name.starts_with("$name.")]
-            near.sort()
             let ours = ""
             let theirs = ""
+            let newest: u64 = 0
             for n in near {
                 let end = n[name.len()..n.len()].clone()
                 if end == ".THIS" || end == ".mine" || end == ".working" { ours = n.clone() }
+                if end == ".OTHER" || end.starts_with(".merge-right.r") { theirs = n.clone() }
                 // The last revision is theirs.
-                if end == ".OTHER" || end.starts_with(".merge-right.r") || end.starts_with(".r") { theirs = n.clone() }
+                if end.starts_with(".r") && (try end[2..end.len()].parse_u64()).ok() is .Some(rev) && rev >= newest {
+                    newest = rev
+                    theirs = n.clone()
+                }
             }
             if ours.is_empty() || theirs.is_empty() { return .None }
             let a = meld.filediff.Pane.load(std.path.join(dir, ours))
@@ -574,28 +594,52 @@ pub fn Vc.compare(vc: Vc, item: u64) -> meld.filediff.FileDiff needs { std.sys.F
     f
 }
 
+/// What an item was at the last commit, `.None` when it wasn't there.
+pub fn Vc.old_bytes(vc: Vc, item: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+    if vc.items[item].kind is .Untracked | .Added | .Ignored { return .None }
+    (try must(vc.system.program(), vc.root, vc.show_old(vc.items[item].from))).ok()
+}
+
+/// The items with these paths, as far as they are still listed.
+pub fn Vc.having(vc: Vc, paths: Vec<str>) -> Vec<u64> { [i for i in 0..vc.items.len() if paths.contains(vc.items[i].path)] }
+
 /// Replaces conflict markers with the version both sides started from, so the middle pane starts
-/// as a clean file. A file without markers was already worked on and stays as it is.
+/// as a clean file. Only for a file that is still as Git left it: anything else was worked on.
 priv fn Vc.premerge(vc: Vc, path: str, mut here: meld.filediff.Pane) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let marked = false
     for l in here.text.lines { if l.starts_with("<<<<<<< ") { marked = true } }
     if !marked { return }
     let dir = std.r#test.TempDir.with_prefix("bloody-meld") catch { _ => return }
     defer dir.close_quiet()
-    let args: Vec<str> = ["merge-file", "-p", "--diff3"]
+    let files: Vec<str> = []
     for stage in [2u64, 1, 3] {
         // Without a common version, both sides start from an empty file.
         let bytes = git(vc.root, ["show", ":$stage:$path"]) catch { Failed { why: _ } => [] }
         let file = "${dir.path()}/$stage"
         let _ = std.sys.Fs.write(file, bytes) catch { _ => return }
-        args.push(move file)
+        files.push(move file)
     }
     // The exit code is the number of conflicts, or more than 127 when it failed.
-    let ran = run("git", vc.root, args) catch { Failed { why: _ } => return }
-    if ran.code > 127 { return }
-    let .Some(merged) = meld.buffer.decode(ran.out) else { return }
-    here.text.lines = base_of(merged.lines)
-    here.saved = .None
+    let merged: Option<Vec<str>> = .None
+    let untouched = false
+    let now = bare(here.text.lines)
+    // The ways Git may have been told to write conflicts. An older one doesn't know the last.
+    for style in ["", "--diff3", "--zdiff3"] {
+        let args: Vec<str> = ["merge-file", "-p"]
+        if !style.is_empty() { args.push(style.clone()) }
+        args.append_cloned(files)
+        let ran = run("git", vc.root, args) catch { Failed { why: _ } => return }
+        if ran.code > 127 { continue }
+        let .Some(text) = meld.buffer.decode(ran.out) else { return }
+        if bare(text.lines) == now { untouched = true }
+        if style == "--diff3" { merged = .Some(base_of(text.lines)) }
+    }
+    if untouched && merged is .Some(lines) { here.text.lines = lines.clone() }
+}
+
+/// Lines without the names Git puts after conflict markers.
+priv fn bare(lines: [str]) -> Vec<str> {
+    [if l.starts_with("<<<<<<< ") || l.starts_with("||||||| ") || l.starts_with(">>>>>>> ") { l[0..7].clone() } else { l.clone() } for l in lines]
 }
 
 /// What a file merged with `--diff3` holds outside its conflicts, and the common version inside.
@@ -646,28 +690,36 @@ pub fn Vc.apply(mut vc: Vc, verb: Verb, items: [u64]) needs { std.sys.Fs, std.sy
         return
     }
     let paths: Vec<str> = []
+    let names: Vec<str> = []
+    let kept = false
     for i in items {
         let it = vc.items[i]
         let fits = match verb {
             // Only files that are in the last commit can go back to it.
             .Revert => it.kind is .Modified | .Deleted || (!(vc.system is .Git) && it.kind is .Conflict | .Added | .Renamed)
             .Resolve => it.kind is .Conflict
-            .Stage => !(it.kind is .Normal)
+            .Stage => it.unstaged && !(it.kind is .Normal)
             .Remove => !(it.kind is .Untracked | .Ignored)
             .Unstage => it.staged
         }
         if !fits { continue }
+        // Taken out of the repository but still here, perhaps with changes: that copy stays.
+        if verb is .Revert && vc.system is .Git && it.kind is .Deleted && it.staged && has(vc.root, it.path) {
+            kept = true
+            continue
+        }
+        names.push(it.path.clone())
         paths.push(vc.system.exact(it.path))
-        if it.from != it.path && verb is .Unstage | .Stage | .Revert && vc.system is .Git { paths.push(vc.system.exact(it.from)) }
+        if it.from != it.path && verb is .Unstage && vc.system is .Git { paths.push(vc.system.exact(it.from)) }
     }
     if paths.is_empty() {
         vc.message = match verb {
-            .Revert => "Only changed or deleted files can be reverted", .Resolve => "There is no conflict here", .Unstage => "Nothing here is staged"
+            .Revert => if kept { "The file is still here. Unstage it to keep it in the project" } else { "Only changed or deleted files can be reverted" }, .Resolve => "There is no conflict here", .Unstage => "Nothing here is staged"
             .Remove => "${vc.system.name()} doesn't have these files", .Stage => "There is nothing to add here"
         }
         return
     }
-    let what = if items.len == 1 { vc.items[items[0]].path.clone() } else { "${items.len} files" }
+    let what = if names.len() == 1 { names[0].clone() } else { "${names.len()} files" }
     let done = match verb { .Stage => if vc.system is .Git { "Staged $what" } else { "Added $what" }, .Unstage => "Unstaged $what", .Revert => "Reverted $what", .Remove => "Removed $what", .Resolve => "Marked $what as resolved" }
     // In pieces, as a command line has a limited length.
     let at: u64 = 0
@@ -686,7 +738,10 @@ pub fn Vc.apply(mut vc: Vc, verb: Verb, items: [u64]) needs { std.sys.Fs, std.sy
 pub fn Vc.trash(mut vc: Vc, items: [u64]) needs { std.sys.Fs, std.sys.Process } {
     vc.message = "Moved to the trash"
     for i in items {
-        let problem = meld.dirdiff.to_trash(std.path.join(vc.root, vc.items[i].path))
+        let path = std.path.join(vc.root, vc.items[i].path)
+        // A deleted file is listed too.
+        if (try std.sys.Fs.lstat(path)).ok() is .None { continue }
+        let problem = meld.dirdiff.to_trash(path)
         if !problem.is_empty() {
             vc.message = "Couldn't move to the trash: $problem"
             break
@@ -708,18 +763,20 @@ pub fn Vc.commit(mut vc: Vc, text: str) -> bool needs { std.sys.Fs, std.sys.Proc
         let staged = false
         for it in vc.items { if it.staged { staged = true } }
         // A merge can be committed without any change of its own.
-        if !staged && !has(vc.root, ".git/MERGE_HEAD") {
+        if !staged && !((try std.sys.Fs.exists(vc.git_file("MERGE_HEAD"))).ok() ?? false) {
             vc.message = "Nothing is staged"
             return false
         }
+    } else if vc.merging() {
+        // These programs only take a merge as a whole, without file names.
     } else {
         args.push("--")
         let some = false
         for i in vc.chosen() {
             if vc.items[i].kind is .Untracked | .Ignored | .Normal { continue }
             args.push(vc.system.exact(vc.items[i].path))
-            // A move is two changes to these programs.
-            if vc.items[i].from != vc.items[i].path && vc.system is .Mercurial | .Subversion { args.push(vc.system.exact(vc.items[i].from)) }
+            // A move is two changes to these programs. A copy isn't: its source is no part of it.
+            if vc.items[i].from != vc.items[i].path && vc.system is .Mercurial | .Subversion && vc.deleted(vc.items[i].from) { args.push(vc.system.exact(vc.items[i].from)) }
             some = true
         }
         if !some {
@@ -732,11 +789,29 @@ pub fn Vc.commit(mut vc: Vc, text: str) -> bool needs { std.sys.Fs, std.sys.Proc
     ok
 }
 
+priv fn Vc.deleted(vc: Vc, path: str) -> bool {
+    for it in vc.items { if it.path == path && it.kind is .Deleted { return true } }
+    false
+}
+
+/// Whether Mercurial or Bazaar is in the middle of a merge.
+priv fn Vc.merging(vc: Vc) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = match vc.system { .Mercurial => ["log", "-r", "p2()", "-T", "x"], .Bazaar => ["status", "-S"], _ => return false }
+    let out = std.text.from_utf8_lossy(must(vc.system.program(), vc.root, args) catch { Failed { why: _ } => return false })
+    if vc.system is .Mercurial { return !out.is_empty() }
+    for l in out.lines() { if l.starts_with("P ") { return true } }
+    false
+}
+
+/// Where Git keeps one of its own files. Not always inside `.git`: a worktree has another place.
+priv fn Vc.git_file(vc: Vc, name: str) -> str needs { std.sys.Process } {
+    let path = try { std.text.from_utf8_lossy(git(vc.root, ["rev-parse", "--git-path", name.clone()])?).trim_end().clone() } catch { Failed { why: _ } => return "" }
+    if path.starts_with("/") { path } else { std.path.join(vc.root, path) }
+}
+
 /// The message Git prepared for a merge.
 pub fn Vc.prepared(vc: Vc) -> str needs { std.sys.Fs, std.sys.Process } {
     if !(vc.system is .Git) { return "" }
-    // Not always inside `.git`: a worktree keeps its own elsewhere.
-    let path = try { std.text.from_utf8_lossy(git(vc.root, ["rev-parse", "--git-path", "MERGE_MSG"])?).trim_end().clone() } catch { Failed { why: _ } => return "" }
-    let text = std.sys.Fs.read_text(if path.starts_with("/") { path } else { std.path.join(vc.root, path) }) catch { _ => return "" }
+    let text = std.sys.Fs.read_text(vc.git_file("MERGE_MSG")) catch { _ => return "" }
     std.text.join([l.clone() for l in text.lines() if !l.starts_with("#")], "\n").trim_end().clone()
 }

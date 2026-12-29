@@ -34,7 +34,7 @@ pub struct Folders {
     pub precision_ns: i64 = 100
     pub ignore_links: bool = false
     /// Text filters and "ignore blank lines" also decide whether two files are the same.
-    pub filter_text: bool = false
+    pub filter_text: bool = true
     pub ignore_case: bool = false
     /// The same accented letter can be written in two ways. macOS and Linux often disagree.
     pub normalize: bool = false
@@ -156,10 +156,11 @@ pub fn folder() -> Option<str> needs { std.sys.Env } {
 pub fn load() -> (Prefs, str) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return (Prefs {}, "") }
     let path = "$dir/settings.json"
-    let text = std.sys.Fs.read_text(path) catch { _ => return (Prefs {}, "") }
+    if !((try std.sys.Fs.exists(path)).ok() ?? true) { return (Prefs {}, "") }
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
     let p = std.json.decode<Prefs>(text) catch {
         _ => {
-            let _ = try std.sys.Fs.rename(path, "$path.broken")
+            if (try std.sys.Fs.rename(path, "$path.broken")).ok() is .None { return (Prefs {}, "The settings in $path couldn't be read") }
             return (Prefs {}, "The settings couldn't be read. They are now in $path.broken")
         }
     }
@@ -229,8 +230,10 @@ pub fn remember_message(text: str) needs { std.sys.Env, std.sys.Fs } {
 pub fn read_meldcmp(text: str) -> Vec<str> {
     let out: Vec<str> = []
     for line in text.lines() {
-        if !line.starts_with("uris=") { continue }
-        let uris = line[5..line.len()].clone()
+        // Meld writes spaces around the sign.
+        let .Some(at) = (try line.find("=")).ok() else { continue }
+        if line[0..at].trim() != "uris" { continue }
+        let uris = line[at + 1..line.len()].trim().clone()
         for uri in uris.split(";") {
             let u = uri.trim().clone()
             if u.is_empty() { continue }
