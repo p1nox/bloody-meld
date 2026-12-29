@@ -1,0 +1,142 @@
+namespace meld.app
+
+/// What the panes have in their lines, as "1 L 3|1 2 3".
+priv fn panes(r: Rig) -> str { std.text.join([std.text.join(p.text.lines, " ") for p in r.held.app.tabs[0].file.panes], "|") }
+
+/// Three files: the left and the right one each differ from the middle in a line of their own, and
+/// all three differ in line 5.
+priv fn three(dir: str) -> Rig needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    for (name, text) in [("a", "1 L 3 4 x 6"), ("b", "1 2 3 4 y 6"), ("c", "1 2 R 4 z 6")] { std.sys.write_text("$dir/$name", text.replace(" ", "\n"))? }
+    rig(["$dir/a", "$dir/b", "$dir/c"])
+}
+
+test "each command for a change does what its name says, with its keys" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "1\nL\n3")?
+        std.sys.write_text("$dir/b", "1\nR\n3")?
+        let cases: Vec<(u64, Cmd, str)> = [
+            (0, .PushRight, "1 L 3|1 L 3"), (0, .PullRight, "1 R 3|1 R 3"), (0, .CopyRightUp, "1 L 3|1 L R 3"), (0, .CopyRightDown, "1 L 3|1 R L 3"), (0, .DeleteChange, "1 3|1 R 3")
+            (1, .PushLeft, "1 R 3|1 R 3"), (1, .PullLeft, "1 L 3|1 L 3"), (1, .CopyLeftUp, "1 R L 3|1 R 3"), (1, .CopyLeftDown, "1 L R 3|1 R 3"), (1, .DeleteChange, "1 L 3|1 3")
+            // There is nothing on that side.
+            (0, .PushLeft, "1 L 3|1 R 3"), (0, .PullLeft, "1 L 3|1 R 3"), (1, .PushRight, "1 L 3|1 R 3"), (1, .PullRight, "1 L 3|1 R 3")
+        ]
+        for (pane, cmd, want) in cases {
+            let r = rig(["$dir/a", "$dir/b"])
+            if pane == 1 { r.press(.NextPane) }
+            r.held.app.tabs[0].file.go_to_line(1)
+            r.press(cmd)
+            assert "$cmd from $pane: ${panes(r)}" == "$cmd from $pane: $want"
+        }
+    }
+}
+
+test "moving between changes and conflicts, with their keys" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let r = three(dir)?
+        r.press(.NextPane)
+        while r.held.app.tabs[0].file.focus != 1 { r.press(.NextPane) }
+        r.held.app.tabs[0].file.go_to_line(0)
+        for (cmd, line) in [(Cmd.NextChange, 1u64), (Cmd.NextChange, 2), (Cmd.NextChange, 4), (Cmd.NextChange, 4), (Cmd.PrevChange, 2), (Cmd.NextConflict, 4), (Cmd.PrevConflict, 4), (Cmd.PrevChange, 2), (Cmd.PrevChange, 1), (Cmd.PrevChange, 1)] {
+            r.press(cmd)
+            assert ("$cmd", r.held.app.tabs[0].file.panes[1].caret.line) == ("$cmd", line)
+        }
+        assert r.held.app.tabs[0].file.message == "No more changes above"
+        r.press(.PrevPane)
+        assert r.held.app.tabs[0].file.focus == 0
+        r.press(.PrevPane)
+        assert r.held.app.tabs[0].file.focus == 2
+        // From the middle, deleting works on a change that only one of the neighbours has.
+        for line in [1u64, 2] {
+            r.press(.NextPane)
+            while r.held.app.tabs[0].file.focus != 1 { r.press(.NextPane) }
+            r.held.app.tabs[0].file.go_to_line(line)
+            r.press(.DeleteChange)
+            assert r.held.app.tabs[0].file.panes[1].text.lines.len() == 5
+            r.press(.Undo)
+        }
+    }
+}
+
+test "the arrows between three panes push to the pane they point at" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let r = three(dir)?
+        let f = r.held.app.tabs[0].file.clone()
+        let wide = meld.fileview.pane_width(f, 1280.0)
+        let same = panes(r)
+        // Where the arrow is: the strip, the line, and which half of the strip.
+        for (strip, line, half, want) in [
+            (0u64, 1u64, 0u64, "1 L 3 4 x 6|1 L 3 4 y 6|1 2 R 4 z 6"), (0, 1, 1, "1 2 3 4 x 6|1 2 3 4 y 6|1 2 R 4 z 6")
+            (1, 2, 0, "1 L 3 4 x 6|1 2 3 4 y 6|1 2 3 4 z 6"), (1, 2, 1, "1 L 3 4 x 6|1 2 R 4 y 6|1 2 R 4 z 6")
+            (0, 4, 0, "1 L 3 4 x 6|1 2 3 4 x 6|1 2 R 4 z 6"), (1, 4, 1, "1 L 3 4 x 6|1 2 3 4 z 6|1 2 R 4 z 6")
+        ] {
+            let left = 14.0 + wide * (strip + 1).to_f32() + meld.fileview.LINK * strip.to_f32()
+            r.click(left + (if half == 0 { 8.0 } else { 44.0 }), text_y() + f.line_h * line.to_f32() + 8.0)
+            assert panes(r) == want
+            r.press(.Undo)
+            assert panes(r) == same
+        }
+        // Beside a line without a change there is no arrow.
+        r.click(14.0 + wide + 8.0, text_y() + f.line_h * 3.0 + 8.0)
+        assert panes(r) == same
+    }
+}
+
+test "the keys that move the cursor, select and delete" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "one two\nthree four\n\nfive six\nend")?
+        std.sys.write_text("$dir/b", "")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.click(400.0, text_y() + 5.0)
+        let none = ui.Mods {}
+        let command = ui.Mods { cmd: true }
+        let word = if on_mac() { ui.Mods { opt: true } } else { command }
+        // From a line and column: a key, and where it goes.
+        for (line, col, key, mods, l, c) in [
+            (0u64, 3u64, ui.KeyIn.Left, none, 0u64, 2u64), (0, 3, ui.KeyIn.Right, none, 0, 4), (0, 3, ui.KeyIn.Down, none, 1, 3), (1, 3, ui.KeyIn.Up, none, 0, 3)
+            // Around the ends of lines and of the file.
+            (1, 0, ui.KeyIn.Left, none, 0, 7), (0, 7, ui.KeyIn.Right, none, 1, 0), (0, 0, ui.KeyIn.Left, none, 0, 0), (4, 3, ui.KeyIn.Right, none, 4, 3)
+            (0, 3, ui.KeyIn.Up, none, 0, 0), (4, 1, ui.KeyIn.Down, none, 4, 3), (1, 8, ui.KeyIn.Down, none, 2, 0)
+            (0, 1, ui.KeyIn.Right, word, 0, 3), (0, 3, ui.KeyIn.Right, word, 0, 7), (0, 7, ui.KeyIn.Left, word, 0, 4), (1, 0, ui.KeyIn.Left, word, 0, 7)
+            (1, 3, ui.KeyIn.Home, none, 1, 0), (1, 3, ui.KeyIn.End, none, 1, 10), (1, 3, ui.KeyIn.Home, command, 0, 0), (1, 3, ui.KeyIn.End, command, 4, 3)
+            (1, 2, ui.KeyIn.PageDown, none, 4, 2), (4, 2, ui.KeyIn.PageUp, none, 0, 2)
+        ] {
+            for shift in [false, true] {
+                let from = meld.buffer.Pos { line, col }
+                r.held.app.tabs[0].file.place(0, from, false)
+                r.key(key, ui.Mods { shift, ..mods })
+                let p = r.held.app.tabs[0].file.panes[0].clone()
+                let case = "$key from $line:$col"
+                assert "$case: ${p.caret.line}:${p.caret.col}" == "$case: $l:$c"
+                // With Shift the other end of the selection stays where it was.
+                assert p.anchor == if shift { from } else { p.caret }
+            }
+        }
+        // Down through a short line and on to a long one keeps the column.
+        r.held.app.tabs[0].file.place(0, meld.buffer.Pos { line: 1, col: 6 }, false)
+        r.key(.Down, none)
+        r.key(.Down, none)
+        assert r.held.app.tabs[0].file.panes[0].caret == meld.buffer.Pos { line: 3, col: 6 }
+        // An arrow without Shift goes to the end of the selection it points at.
+        for (key, col) in [(ui.KeyIn.Left, 1u64), (ui.KeyIn.Right, 4)] {
+            r.held.app.tabs[0].file.place(0, meld.buffer.Pos { line: 0, col: 1 }, false)
+            for _ in 0..3u64 { r.key(.Right, ui.Mods { shift: true }) }
+            r.key(key, none)
+            assert r.held.app.tabs[0].file.panes[0].caret.col == col && r.held.app.tabs[0].file.selected_text().is_empty()
+        }
+        for (key, mods, want) in [(ui.KeyIn.Backspace, none, "on two"), (ui.KeyIn.Delete, none, "onetwo"), (ui.KeyIn.Backspace, word, " two"), (ui.KeyIn.Delete, word, "one")] {
+            r.held.app.tabs[0].file.place(0, meld.buffer.Pos { line: 0, col: 3 }, false)
+            r.key(key, mods)
+            assert line(r, 0, 0) == want
+            r.press(.Undo)
+        }
+        assert line(r, 0, 0) == "one two"
+    }
+}

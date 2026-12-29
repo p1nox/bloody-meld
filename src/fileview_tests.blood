@@ -1,0 +1,13 @@
+namespace meld.fileview
+
+test "the keys held while clicking an arrow choose what it does" {
+    assert how(ui.Mods {}) is .Replace && how(ui.Mods { shift: true }) is .Delete
+    assert how(ui.Mods { cmd: true }) is .CopyAbove && how(ui.Mods { ctrl: true }) is .CopyAbove && how(ui.Mods { opt: true }) is .CopyBelow
+}
+
+test "an arrow stays on screen while any of its change does" {
+    // A page of 100: the change starts on it, starts above it, has just its end on it, or isn't on it.
+    assert arrow_y(30.0, 60.0, 100.0) == .Some(30.0) && arrow_y(-50.0, 60.0, 100.0) == .Some(0.0)
+    assert arrow_y(-50.0, 5.0, 100.0) == .Some(5.0 - ARROW)
+    assert arrow_y(-50.0, -1.0, 100.0) is .None && arrow_y(101.0, 120.0, 100.0) is .None
+}
