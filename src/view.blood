@@ -589,14 +589,31 @@ priv fn dialog(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
     let title = match a.modal {
         .None => return
         .Confirm { act: _, title, body: _, yes: _, other: _ } => title.clone()
-        .Path { pane: _ } => "Save as", .Line => "Go to line", .Patch { from: _, to: _ } => "Copy or save as a patch", .About => "Bloody Meld ${meld.cli.VERSION}"
+        .Path { pane: _ } => "Save as", .Line => "Go to line", .Patch { from: _, to: _ } => "Copy or save as a patch", .About => "About Bloody Meld"
     }
     ui.kit.dialog(mut v, "dialog", true, title, p.kit, .Cancel) { mut v =>
         let text = v.style(ink(p.dim, 13.0, ui.FACE_REGULAR))
         match a.modal {
             .None => {}
             .Confirm { act: _, title: _, body, yes: _, other: _ } => v.text_box("body", body, .Fill, .Hug, text)
-            .About => v.text_box("body", "A visual diff and merge tool for Linux and macOS: Meld, rewritten in Blood. Like Meld, it is free software under the GNU General Public License.", .Fill, .Hug, text)
+            .About => {
+                // The box stays the same size, so nothing around the logo moves with it.
+                v.row("heart", ui.Box { w: .Fill, h: .Fixed { pt: 112.0 }, align: .Center }) { mut v =>
+                    let size = 96.0 * meld.app.heart(a.beat)
+                    v.spacer("left", .Fill, .Fixed { pt: 1.0 })
+                    v.image("logo", ui.Size { w: size, h: size }, a.large_logo)
+                    v.describe_image("The Bloody Meld logo")
+                    v.spacer("right", .Fill, .Fixed { pt: 1.0 })
+                }
+                let name = v.style(ui.Style { font: ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.ui.text) })
+                v.text_box("name", "Bloody Meld ${meld.cli.VERSION}", .Fill, .Hug, name)
+                v.text_box("body", "A visual diff and merge tool for Linux and macOS: Meld, rewritten in Blood. Like Meld, it is free software under the GNU General Public License.", .Fill, .Hug, text)
+                v.row("link", ui.Box { w: .Fill }) { mut v =>
+                    v.spacer("left", .Fill, .Fixed { pt: 1.0 })
+                    ui.kit.button(mut v, "website", meld.cli.WEBSITE.replace("https://", ""), ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(.Website))
+                    v.spacer("right", .Fill, .Fixed { pt: 1.0 })
+                }
+            }
             .Path { pane: _ } => path_input(mut v, a, p)
             .Patch { from, to } => {
                 let f = a.tabs[a.cur].file

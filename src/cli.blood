@@ -2,8 +2,8 @@
 namespace meld.cli
 
 pub const VERSION: str = "0.0.1"
+pub const WEBSITE: str = "https://github.com/p1nox/bloody-meld"
 
-/// The logo goes beside this part, so it has at most 16 lines of 46 letters.
 pub const USAGE: str = """
 Usage: bloody-meld [options] [paths]
 

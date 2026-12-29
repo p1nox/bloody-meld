@@ -34,7 +34,7 @@ pub enum Cmd {
     Stage, Unstage, Revert, Commit, Remove, Resolve, Pull, Push, Message { ix: u64 }, ClearOutput
     Flip { flag: meld.prefs.Flag }, Wrap { to: meld.prefs.Wrap }, Theme { to: meld.prefs.Theme }, Scheme { to: meld.prefs.Scheme }, Language { ix: u64 }, MoveColumn { ix: u64 }, Step { what: Number, up: bool }
     AddFilter { text: bool }, DropFilter { text: bool, ix: u64 }
-    Recent { ix: u64 }, Menu { which: Which }, Prefs, Keys, About
+    Recent { ix: u64 }, Menu { which: Which }, Prefs, Keys, About, Website
 }
 
 /// The settings that are numbers.
@@ -109,6 +109,8 @@ pub enum Msg {
     Other
     Cancel
     Tick
+    /// The next step of the logo's heartbeat in About.
+    Beat
     /// Once a second: has anything changed outside?
     Poll
     Ran { dir: str, command: str, ok: bool, out: str }
@@ -161,6 +163,11 @@ pub struct App {
     pub job: Option<Job> = .None
     pub dropped: Vec<ui.ImageId> = []
     pub logo: ui.ImageId = ui.ImageId.none()
+    pub large_logo: ui.ImageId = ui.ImageId.none()
+    /// How far the heartbeat in About is, in milliseconds.
+    pub beat: u64 = 0
+    /// The user asked the system for less motion.
+    pub calm: bool = false
 }
 
 /// On a Mac the content reaches behind the title bar, so this much stays free for the window's buttons.
@@ -762,6 +769,24 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys
     if now != before { cmds.focus(now ?? a.focus_id()) } else if now is .None && gone { cmds.focus(a.focus_id()) }
 }
 
+/// Three heartbeats of 0.9 seconds.
+pub const BEATS: u64 = 2700
+
+/// How large the logo is `ms` into its heartbeat: a strong beat and a weaker one, then rest.
+pub fn heart(ms: u64) -> f32 {
+    if ms >= BEATS { return 1.0 }
+    let at = (ms % 900).to_f32()
+    1.0 + swell(at / 200.0) * 0.1 + swell((at - 220.0) / 220.0) * 0.06
+}
+
+/// Up to 1 and back while `x` goes from 0 to 1.
+priv fn swell(x: f32) -> f32 { if x < 0.0 || x > 1.0 { 0.0 } else { x * (1.0 - x) * 4.0 } }
+
+test "the heart beats three times and then rests" {
+    assert heart(0) == 1.0 && heart(100) > 1.09 && heart(1000) > 1.09 && heart(330) > 1.05 && heart(600) == 1.0 && heart(BEATS + 100) == 1.0
+    for ms in 0..BEATS { assert heart(ms) >= 1.0 && heart(ms) < 1.11 }
+}
+
 /// Whether answering yes loses nothing.
 pub fn Act.safe(act: Act) -> bool { act is .Resolve { tab: _ } | .Push | .Commit }
 
@@ -875,6 +900,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 a.layout()
             }
         }
+        .Beat => a.beat += 16
         .Poll => a.poll(mut cmds)
         .Ran { dir, command, ok, out } => {
             a.busy = ""

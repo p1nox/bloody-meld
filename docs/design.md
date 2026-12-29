@@ -57,6 +57,9 @@ meaning survives without colour.
 Cinder is at the left of the toolbar, and in the Dock on a Mac. On a Mac the toolbar starts below a strip
 with the app's name, because the system draws the window buttons there.
 
+About shows it large, with the version and a link to the repository. It beats like a heart three times and
+then rests. It stays still when the Mac is set to reduce motion. Animate nothing else for decoration.
+
 ## Terminal help
 
 | Invocation | Result |

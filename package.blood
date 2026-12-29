@@ -5,7 +5,7 @@ Package {
     // Also for the size of the terminal, which decides whether the help has room for the logo.
     ffi: Ffi {
         symbols: ["bloody_meld_*"]
-        macos: Link { c_sources: ["native/dock_mac.m"], c_flags: ["-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit"] }
+        macos: Link { c_sources: ["native/mac.m"], c_flags: ["-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit"] }
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

@@ -74,7 +74,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Recent comparisons
 - [x] `--newtab` opens in the window that is already there
 - [x] Open a saved `.meldcmp` comparison
-- [x] A list of keyboard shortcuts, and About
+- [x] A list of keyboard shortcuts, and About, which is also in the menu bar on a Mac
 - [x] File dialogs on Linux
 - [ ] Remember a maximised window
 - [ ] Drop files on the window

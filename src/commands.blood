@@ -405,7 +405,11 @@ pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             a.add(Tab { kind })
             cmds.focus(a.focus_id())
         }
-        .About => a.modal = .About
+        .About => {
+            a.modal = .About
+            a.beat = if a.calm { BEATS } else { 0 }
+        }
+        .Website => a.start([if on_mac() { "/usr/bin/open" } else { "xdg-open" }, meld.cli.WEBSITE])
         .Recent { ix } => {
             if ix >= a.recent.len() { return }
             let paths = a.recent[ix].clone()
@@ -524,10 +528,14 @@ priv fn App.outside(mut a: App, c: Cmd) needs { std.sys.Fs, std.sys.Process } {
     } else {
         if a.prefs.editor.trim().is_empty() { [opener, full] } else { editor_words(a.prefs.editor, full, line) }
     }
+    a.start(move words)
+}
+
+/// Starts another program on its own, so it stays open after this window closes.
+priv fn App.start(mut a: App, move words: Vec<str>) needs { std.sys.Process } {
     let program = words.remove(0) catch { _ => return }
     let cmd = std.sys.command(program)
     for w in words { std.sys.arg(mut cmd, w) }
-    // On its own, so it stays open after this window closes.
     try {
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
         match move child.detach() {
