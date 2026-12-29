@@ -97,7 +97,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - **`--newtab` doesn't wait** until the tab is closed. Leave it out in `git difftool` and `git mergetool`.
 - **Without arguments in a terminal it shows the help.** Meld opens an empty window; here that is
   `bloody-meld --newtab`. Opened from the desktop, both show the window.
-- **`help` and `playground` are commands.** Write `./help` for a file with that name.
+- **`help`, `playground`, `conflicts`, `check` and `agents` are commands.** Write `./check` for a file or folder
+  with that name.
 - **Pictures in a Git conflict** open side by side. To choose one, use `git checkout --ours` or `--theirs`.
 - **Other defaults.** Line numbers, the current line and untracked files are shown from the start.
 - **Some keys differ.** The list is under F1.

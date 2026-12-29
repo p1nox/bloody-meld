@@ -27,6 +27,9 @@ commit signing and line-ending settings don't apply inside the playground.
 `git log --all --graph` shows the commits of both sides. Their messages say why each change was made, and
 some conflicts can't be resolved well without them.
 
+To see how an agent does, start it in this folder with [the prompt from the
+README](../README.md#with-a-coding-agent), and compare its result with the table below.
+
 To undo everything, run `git merge --abort`. To start again, delete the folder and make a new playground.
 
 ## What to expect

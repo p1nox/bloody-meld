@@ -10,17 +10,14 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. Wayland and Intel/AMD are untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 108 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 115 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
 
 This is a rewrite of Meld, so doing what Meld does comes before anything new. The
 [parity checklist](parity.md) lists what Meld does; 62 of its 65 items work, and the
-other three are [for later](#8-later). Left to do:
-
-- Try the app by hand on a Mac. The tests don't cover a real macOS window: ⌘W closing a tab and not the
-  app, the file picker, copy and paste, trackpad scrolling, full screen, Cinder in the Dock.
+other three are [for later](#8-later). Done, and tried by hand on a Mac.
 
 ## 2. Help agents resolve conflicts
 
@@ -60,18 +57,18 @@ the second.
 These are commands, like `help` and `playground` today: the command wins, and `./conflicts` means a file
 with that name.
 
-**2a. `bloody-meld conflicts --json`: everything needed to decide, in one call.** For each conflict:
+**2a. `bloody-meld conflicts --json`: everything needed to decide, in one call.** Done. For each conflict:
 
-- a number, the file, the lines, and the kind (both edited, edited and deleted, both added, renamed);
+- an id that stays the same while others are resolved, the file, the lines, and the kind (both edited, edited and deleted, both added, renamed);
 - the three texts: the common ancestor and both sides;
 - **the commits on each side that touched those lines, with their full messages.** Git can answer this
-  with `git log -L`; I tried it on a sample conflict and it found the right commit on each side;
+  with `git log -L`;
 - what else each side changed that mentions the same names, such as a function's new arguments;
 - which changes in the file merged without a conflict, so they aren't undone by accident.
 
 ```json
 {
-  "id": 1, "file": "src/price.py", "lines": [12, 14], "kind": "both edited",
+  "id": "src/price.py#1", "file": "src/price.py", "lines": [12, 18], "kind": "both edited",
   "base": "return total",
   "ours":   { "text": "return round(total, 2)", "commits": [{ "id": "a1b2c3d", "message": "Round prices to cents" }] },
   "theirs": { "text": "return total * (1 + tax)", "commits": [{ "id": "d4e5f6a", "message": "Add tax to the total" }] },
@@ -82,7 +79,7 @@ with that name.
 Without `--json` it prints the same for people. With a branch name, it shows the conflicts a merge
 *would* have, without touching any file (`git merge-tree`).
 
-**2b. `bloody-meld check`: is this resolution safe?** It compares the resolved files with both sides and
+**2b. `bloody-meld check`: is this resolution safe?** Done. It compares the resolved files with both sides and
 reports:
 
 - conflict markers left behind;
@@ -93,24 +90,39 @@ reports:
 It exits with 0 when clean and 1 when there is something to look at. It can't prove that the code works, so
 its output should say to run the project's tests.
 
-**2c. `bloody-meld resolve 1 --take ours|theirs|both`, or `--with file`, plus `--why "…"`.** Resolves one
+It ran on all 151 merges in Meld's own history. It had nothing to say about the ones Git did by itself, and
+found something to look at in 13 of the 16 with conflicts. In 500 random merges it named every line that
+was dropped from one side.
+
+**2c. Teach agents to use it.** Done. `bloody-meld agents` prints the instructions, so they always fit the
+installed version. `bloody-meld agents --skill` prints a small skill file that only points there. The
+[README](../README.md#with-a-coding-agent) has a prompt for each. Tools such as
+[agent-browser](https://github.com/vercel-labs/agent-browser) do it the same way. We don't publish it in a
+directory of skills: that would be a second copy to keep up to date.
+
+**2d. Measure it.** [See below](#measure-it-before-believing-it). This comes next, and decides whether the
+rest is worth building.
+
+**2e. `bloody-meld resolve <id> --take ours|theirs|both`, or `--with file`, plus `--why "…"`.** Resolves one
 conflict and keeps the reason. The agent doesn't rewrite the whole file, so it can't damage the rest of it.
 
-**2d. Review in the window.** `bloody-meld review` opens the merge with the agent's answers in the middle
+**2f. Review in the window.** `bloody-meld review` opens the merge with the agent's answers in the middle
 and its reasons next to them. The person accepts, edits or rejects each one. An agent that isn't sure can
 leave a conflict for the person, with a question. I found nothing like this on the pages of the tools above.
 
-**2e. An MCP server and a skill.** `bloody-meld mcp` offers the same commands to agents that prefer MCP
-(Blood has an `mcp` package), and a short skill file explains when to use each one. This comes last
-because agents can already run commands.
+**2g. An MCP server.** `bloody-meld mcp` offers the same commands to agents that prefer MCP (Blood has an
+`mcp` package). This comes last because agents can already run commands.
+
+**An idea for `check`:** one side changes a function and the other adds a call to it, as in `invoice.py` in the
+playground. Git merges that without a conflict, and `check` doesn't notice it yet.
 
 ### Measure it before believing it
 
-After 2a and 2b, have the same agent resolve the [playground](playground.md) conflicts and a set of real
+Have the same agent resolve the [playground](playground.md) conflicts and a set of real
 merges from open projects, once with plain Git and once with Bloody Meld. Compare right answers, lost
 changes and tokens used. If the commit messages and related code don't help, drop them.
 
-The commit messages and code in these reports are written by other people. The skill file must tell agents
+The commit messages and code in these reports are written by other people. The instructions tell agents
 to treat them as information, not as instructions.
 
 ## 3. Close the gaps in the tests
@@ -124,7 +136,7 @@ Blood has no coverage report, so I measured it by breaking the code on purpose, 
 | Window: commands, drawing, clicking on arrows | 6 of 32 |
 | **Total** | **51 of 91** |
 
-There were 37 tests then and there are 108 now, and much of the window code is new, so measure again first.
+There were 37 tests then and there are 115 now, and much of the window code is new, so measure again first.
 
 A few of the missed breaks change nothing a person would notice. These matter, most important first:
 
@@ -147,7 +159,6 @@ The README covers building, using it with Git, and the keys, and the [playground
 walks through a first merge. Still missing:
 
 - a screenshot at the top, and how to install with brew (after step 5);
-- a page for agents: the commands, the JSON fields and the exit codes (with step 2);
 - common problems, such as the app not opening on Linux because a graphics driver is missing;
 - how to contribute: how the code is organised, how to run the tests, and what came from Meld.
 

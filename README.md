@@ -21,6 +21,8 @@ This is an alpha, version 0.0.1. Expect rough edges, and keep your work in versi
 - Merge three ways. Changes that don't conflict merge by themselves; conflicts wait for you.
 - Compare two or three folders or archives, and copy files between them.
 - Compare pictures.
+- Give a coding agent what it needs to resolve conflicts, and check that the result lost nothing. See
+  [below](#with-a-coding-agent).
 - See what changed in a Git working copy, and stage, commit, revert, pull and push. Mercurial, Subversion,
   Bazaar, Darcs and CVS work too.
 
@@ -80,6 +82,25 @@ git config --global mergetool.bloody-meld.cmd 'bloody-meld --auto-merge "$LOCAL"
 
 The merge starts from the common ancestor in the middle, with everything that doesn't conflict already
 merged. Save it with Ctrl+S (⌘S) and close the window.
+
+## With a coding agent
+
+When a merge, rebase, cherry-pick or revert stops at conflicts, paste this to your agent:
+
+> Run `bloody-meld agents` and follow it to resolve the conflicts in this repository.
+
+The instructions come with the program, so they always fit the version you have. To make your agent
+remember them for next time, paste this once:
+
+> Run `bloody-meld agents --skill` and save what it prints as a personal skill called bloody-meld.
+
+It uses two commands that are useful without an agent too. They need Git 2.40 or newer, and never change a file.
+
+```sh
+bloody-meld conflicts            # every conflict, with the commits on each side that explain it
+bloody-meld conflicts my-branch  # what would conflict if you merged my-branch now
+bloody-meld check                # what a resolved merge lost, added, or changed for no reason
+```
 
 ## Keys
 
