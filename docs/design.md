@@ -15,8 +15,8 @@ around the drop so it stays distinct from the red arms.
 
 | Use | Source | How to adapt it |
 |---|---|---|
-| Desktop app and launchers | [Cinder PNG](../assets/logos/cinder.png) | Derive platform sizes from the transparent 1254 × 1254 original. Keep the whole silhouette and its padding. |
-| Terminal help | [8-bit SVG](../assets/logos/cinder-8bit.svg) and [32 × 32 PNG](../assets/logos/cinder-8bit.png) | Edit on the SVG's 32 × 32 grid. Keep the PNG in sync. Scale by whole pixels without smoothing. |
+| Desktop app and launchers | [Cinder PNG](../assets/logos/cinder.png) | Derive platform sizes from the transparent 1254 × 1254 original. Keep the whole silhouette and its padding. `make app` makes the Mac sizes; [the Linux one](../packaging/bloody-meld.png) is 256 × 256. |
+| Terminal help | [8-bit SVG](../assets/logos/cinder-8bit.svg) and [32 × 32 PNG](../assets/logos/cinder-8bit.png) | Edit on the SVG's 32 × 32 grid. Keep the PNG in sync, and [the copy in the program](../src/cinder.blood), which a test compares with the PNG. Scale by whole pixels without smoothing. |
 
 The pixel version simplifies the bevels so the spiral survives at small sizes. Check both
 versions on light and dark backgrounds at the size people will actually see.
@@ -25,6 +25,8 @@ versions on light and dark backgrounds at the size people will actually see.
 
 Keep Cinder's crimson and charcoal in the icon. Red in a comparison already signals a
 conflict. Using it for ordinary buttons or the active tab would make conflicts harder to spot.
+Main buttons are blue; red is left for the ones that delete something. The switches in Preferences,
+which come from Blood's own controls, are still red.
 
 | File comparison | Colour | Fill in the light theme | Fill in the dark theme |
 |---|---|---|---|
@@ -38,24 +40,23 @@ Reuse those roles when adding views. Pair colour with a label, shape or position
 meaning survives without colour.
 
 - Keep pane names visible. In a three-way merge, make the middle result easy to distinguish
-  from the two inputs.
+  from the two inputs. Its header says “Result” and has a blue background.
 - Put each change's arrows next to the lines they affect. Point them towards the destination
   and keep the corresponding keyboard actions available.
 - Keep code aligned in a monospaced font by default. Check that selection, search matches
-  and syntax highlighting leave the changed text readable in both themes.
+  and syntax highlighting leave the changed text readable in both themes. A test checks that every
+  colour of code has a contrast of at least 4.5 to 1 on all of them.
 
 ## Terminal help
 
-The [implementation task](plan.md#6-release-it-with-homebrew) covers the following behaviour.
-Today, running without arguments opens an empty window and only `-h` and `--help` request help.
-
-| Invocation | Intended result |
+| Invocation | Result |
 |---|---|
 | `bloody-meld` from a terminal, `bloody-meld help`, `bloody-meld -h`, `bloody-meld --help` | Show the same usage text and exit successfully. Include 8-bit Cinder when the terminal can display it. |
-| Opening the app from the desktop without files | Open the empty comparison window. |
+| Opening the app from the desktop without files, or `bloody-meld --newtab` | Open the empty comparison window. |
 | `bloody-meld ./help` or `bloody-meld -- help` | Treat `help` as a path. |
 
-Keep the first usage line visible alongside a compact icon. If the terminal is too narrow,
+Keep the first usage line visible alongside a compact icon. That takes 80 columns and at least 256
+colours. If the terminal is too narrow,
 lacks colour support or has colour disabled, show plain help. Redirected help must contain
 only text, with no escape sequences. Keep artwork out of version output, errors and data
 intended for scripts.

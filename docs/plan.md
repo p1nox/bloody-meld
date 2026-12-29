@@ -9,8 +9,8 @@ Written 29 December 2026, for version 0.1.0. The steps are in the order to do th
 | macOS | Builds and passes all tests on Apple silicon. Needs macOS 15 or newer. Intel Macs are untested. |
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. Wayland and Intel/AMD are untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
-| Published | No. GitHub is set as the remote, but nothing is pushed, and there is no release or automatic testing. See [step 6](#6-release-it-with-homebrew). |
-| Tests | 92 pass on macOS and Linux, including the window code. See [step 4](#4-close-the-gaps-in-the-tests). |
+| Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
+| Tests | 99 pass on macOS and Linux, including the window code. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and a few smaller things. See the [parity checklist](parity.md). |
 
 ## 1. Catch up with Meld
@@ -25,39 +25,7 @@ This is a rewrite of Meld, so doing what Meld does comes before anything new. Th
 - Dropping files on the window, which has to be added to Blood's window library first.
 - Translations.
 
-## 2. A playground for trying the tool
-
-Not built yet. When it works, `docs/playground.md` explains how to use it and what to expect from each
-situation, and this step leaves the plan.
-
-```sh
-bloody-meld playground            # makes a sample repository in a new temporary folder
-bloody-meld playground my-folder  # or in a folder that is empty or doesn't exist yet
-```
-
-It makes a small Git repository, stops in the middle of a merge, and prints where it is and what to
-run next. It must never write into a folder that has something in it, and it must ignore the user's own
-Git hooks and commit signing.
-
-Each situation is one or two files, with commit messages that say why each side changed:
-
-| Situation | What it tests |
-|---|---|
-| Both sides edit the same line | The basic conflict |
-| Both sides add a different function in the same place | Keeping both |
-| One side reformats, the other changes one value | Finding the real change in the noise |
-| One side edits a file, the other deletes it | Conflicts without two texts to compare |
-| One side renames a file, the other edits it | Following a file |
-| Both sides add a file with the same name | No common ancestor |
-| Both sides make the same change | Not a conflict |
-| One side changes a function, the other adds a call to the old version | Merges cleanly but is broken |
-| Windows line endings, accents, a picture | Files that aren't plain text |
-| Twenty conflicts in eight files | Moving around a big merge |
-
-The right answer for each one is kept outside the sample repository. That makes the playground useful
-three times: to try the app by hand, as test data, and to measure agents in step 3.
-
-## 3. Help agents resolve conflicts
+## 2. Help agents resolve conflicts
 
 ### What the research says
 
@@ -92,7 +60,7 @@ the second.
 
 ### What to build, in order
 
-**3a. `bloody-meld conflicts --json`: everything needed to decide, in one call.** For each conflict:
+**2a. `bloody-meld conflicts --json`: everything needed to decide, in one call.** For each conflict:
 
 - a number, the file, the lines, and the kind (both edited, edited and deleted, both added, renamed);
 - the three texts: the common ancestor and both sides;
@@ -105,7 +73,7 @@ the second.
 {
   "id": 1, "file": "src/price.py", "lines": [12, 14], "kind": "both edited",
   "base": "return total",
-  "ours":   { "text": "return round(total, 2)", "commits": [{ "id": "a1b2c3d", "message": "Round prices to cents" }] },
+  "ours":   { "text": "return round(total, 2)", "commits": [{ "id": "a1b2c2d", "message": "Round prices to cents" }] },
   "theirs": { "text": "return total * (1 + tax)", "commits": [{ "id": "d4e5f6a", "message": "Add tax to the total" }] },
   "related": [{ "side": "theirs", "file": "src/cart.py", "line": 40, "text": "price(items, tax=0.2)" }]
 }
@@ -114,7 +82,7 @@ the second.
 Without `--json` it prints the same for people. With a branch name, it shows the conflicts a merge
 *would* have, without touching any file (`git merge-tree`).
 
-**3b. `bloody-meld check`: is this resolution safe?** It compares the resolved files with both sides and
+**2b. `bloody-meld check`: is this resolution safe?** It compares the resolved files with both sides and
 reports:
 
 - conflict markers left behind;
@@ -125,27 +93,27 @@ reports:
 It exits with 0 when clean and 1 when there is something to look at. It can't prove that the code works, so
 its output should say to run the project's tests.
 
-**3c. `bloody-meld resolve 1 --take ours|theirs|both`, or `--with file`, plus `--why "…"`.** Resolves one
+**2c. `bloody-meld resolve 1 --take ours|theirs|both`, or `--with file`, plus `--why "…"`.** Resolves one
 conflict and keeps the reason. The agent doesn't rewrite the whole file, so it can't damage the rest of it.
 
-**3d. Review in the window.** `bloody-meld review` opens the merge with the agent's answers in the middle
+**2d. Review in the window.** `bloody-meld review` opens the merge with the agent's answers in the middle
 and its reasons next to them. The person accepts, edits or rejects each one. An agent that isn't sure can
 leave a conflict for the person, with a question. I found nothing like this on the pages of the tools above.
 
-**3e. An MCP server and a skill.** `bloody-meld mcp` offers the same commands to agents that prefer MCP
+**2e. An MCP server and a skill.** `bloody-meld mcp` offers the same commands to agents that prefer MCP
 (Blood has an `mcp` package), and a short skill file explains when to use each one. This comes last
 because agents can already run commands.
 
 ### Measure it before believing it
 
-After 3a and 3b, have the same agent resolve the playground conflicts and a set of real merges from open
-projects, once with plain Git and once with Bloody Meld. Compare right answers, lost changes and tokens
-used. If the commit messages and related code don't help, drop them.
+After 2a and 2b, have the same agent resolve the [playground](playground.md) conflicts and a set of real
+merges from open projects, once with plain Git and once with Bloody Meld. Compare right answers, lost
+changes and tokens used. If the commit messages and related code don't help, drop them.
 
 The commit messages and code in these reports are written by other people. The skill file must tell agents
 to treat them as information, not as instructions.
 
-## 4. Close the gaps in the tests
+## 3. Close the gaps in the tests
 
 Blood has no coverage report, so I measured it by breaking the code on purpose, one small change at a time
 (`<` to `<=`, `true` to `false`), and running all the tests each time.
@@ -167,34 +135,27 @@ A few of the missed breaks change nothing a person would notice. These matter, m
 3. **Moving the cursor** with the arrow keys, and extending a selection with Shift.
 4. **The three-pane window.** Clicks are only tested with two panes.
 5. **What is drawn.** Compare pictures of the main screens with saved ones, on one system to start with.
-6. **Conflicts Git can't show as three texts**, such as edited against deleted, and renames. The playground
-   from step 2 gives us these.
+6. **Conflicts Git can't show as three texts**, such as edited against deleted, and renames. The
+   [playground](playground.md) gives us these.
 
 Then run this measurement again before each release. The script isn't in the project yet, and
 neither is the Linux container that has all the version control programs and tries the real window.
 
-## 5. Documentation
+## 4. Documentation
 
 The README covers building, using it with Git, and the keys. Still missing:
 
-- a screenshot at the top, and how to install with brew (after step 6);
-- a short guide to a first merge, using the playground from step 2;
-- a page for agents: the commands, the JSON fields and the exit codes (with step 3);
+- a screenshot at the top, and how to install with brew (after step 5);
+- a short guide to a first merge, using the [playground](playground.md);
+- a page for agents: the commands, the JSON fields and the exit codes (with step 2);
 - common problems, such as the app not opening on Linux because a graphics driver is missing;
 - how to contribute: how the code is organised, how to run the tests, and what came from Meld.
 
-## 6. Release it, with Homebrew
+## 5. Release it, with Homebrew
 
 First, put the project online:
 
-- Push to GitHub (`p1nox/bloody-meld`) and make the repository public.
-- [ ] **Use [Cinder](design.md#cinder) in the app and CLI.**
-  - Package the full-colour icon in the macOS app bundle and install it with the Linux desktop
-    entry. Check the Dock and Linux app menu, including a launch without files.
-  - Show 8-bit Cinder with [terminal help](design.md#terminal-help) for `bloody-meld` with no
-    arguments, `bloody-meld help`, `-h` and `--help`. Keep desktop launches opening the empty window.
-  - Update the usage text and test all four forms, plain output when piped or colour is disabled,
-    and opening a path called `help` with `./help` or `-- help`.
+- Push to GitHub (`p1nox/bloody-meld`). The repository is public already, but empty.
 - Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD.
 
 Then make it easy to install:
@@ -217,6 +178,16 @@ brew install p1nox/tap/bloody-meld
 Homebrew's main list comes later. Its [rules](https://docs.brew.sh/Package-Acceptance-Policy) ask for a
 repository at least 30 days old with 75 stars, 30 forks or 30 watchers. When the owner submits it, that
 rises to 225 stars, 90 forks or 90 watchers. It would also need Blood to be there first.
+
+## 6. A website
+
+A small site on GitHub Pages, kept in this repository, for people who haven't heard of Bloody Meld.
+
+- One page: what it does, a screenshot of a merge, how to install it with brew, and links to the
+  documentation. It follows the [design notes](design.md), with Cinder as the icon.
+- Keep it in a `site/` folder, apart from `docs/`, and have GitHub publish it on every change to `main`.
+- It would be at `p1nox.github.io/bloody-meld`. This needs step 5 first: the page needs a brew
+  command that works.
 
 ## 7. Windows
 

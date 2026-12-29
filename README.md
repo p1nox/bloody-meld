@@ -1,15 +1,25 @@
-# Bloody Meld
+# bloody-meld
 
-A visual diff and merge tool for macOS and Linux. It is a rewrite of
-[Meld](https://gitlab.gnome.org/GNOME/meld) in [Blood](https://github.com/anomalyco/blood):
-one native program, with no Python or GTK to install.
+<p align="center">
+  <img src="packaging/bloody-meld.png" width="160" height="160" alt="The Bloody Meld logo: a red drop inside a square spiral of crimson and charcoal">
+</p>
+
+<p align="center">
+  <a href="https://deepwiki.com/p1nox/bloody-meld"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+  <a href="https://discord.gg/Y7hfXE7kh3"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&amp;logoColor=white" alt="Join the Discord"></a>
+  <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL v2 or later"></a>
+</p>
+
+<img src="assets/icons/meld.svg" height="16" alt=""> [Meld](https://gitlab.gnome.org/GNOME/meld) rewritten in
+<img src="assets/icons/blood.svg" height="16" alt=""> [Blood](https://github.com/anomalyco/blood) as one
+self-contained native program, with no Python or GTK.
 
 - Compare two or three files side by side, edit them in place, and push changes across with a click.
-  With syntax colours, line wrapping, search with regular expressions, and filters for what to ignore.
+  You also get syntax colours, line wrapping, search with regular expressions, and filters for what to ignore.
 - Merge three ways. Changes that don't conflict merge by themselves; conflicts wait for you.
 - Compare two or three folders or archives, and copy files between them.
 - Compare pictures.
-- See what changed in a Git working copy; stage, commit, revert, pull and push. Mercurial, Subversion,
+- See what changed in a Git working copy, and stage, commit, revert, pull and push. Mercurial, Subversion,
   Bazaar, Darcs and CVS work too.
 
 ## Build
@@ -44,10 +54,14 @@ bloody-meld mine.txt base.txt theirs.txt   # three files; merge into the middle 
 bloody-meld folder1 folder2                # folders
 bloody-meld .                              # what changed in this Git working copy
 bloody-meld --newtab old.txt new.txt       # in the window that is already open, without waiting for it
+bloody-meld --newtab                       # an empty window
 bloody-meld --help                         # everything else
 ```
 
-As Git's diff and merge tool:
+To try a merge without risking your own work, run `bloody-meld playground`. It makes a sample repository
+full of conflicts; the [guide](docs/playground.md) says what to expect.
+
+To use it as Git's diff and merge tool:
 
 ```sh
 git config --global diff.tool bloody-meld
@@ -88,6 +102,20 @@ On macOS, use ⌘ for Ctrl and ⌃⌘ for Alt.
 Click an arrow between two panes to push that change. Hold Shift to delete it instead, or Ctrl to copy
 it above the other side's lines.
 
+## Motivation
+
+I'm a fan of the original project, and that's why I've been fighting to have
+[Meld on my Mac since 2013](https://gist.github.com/p1nox/6102015). You can see all the fixes and tweaks of
+the past [13+ years](https://gist.github.com/p1nox/6102015/revisions) in the gist's history. Meld is still
+the merge tool I want, and I'm grateful to the people who kept bringing it to the Mac. A special shout-out to
+[@dehesselle](https://gitlab.com/dehesselle) for maintaining the
+[macOS version of Meld](https://gitlab.com/dehesselle/meld_macos).
+
+But in these times of "code generation abundance", and with Claude's 2x promotions every now and then, I had
+to rewrite it in the new kid on the block, Blood, even if
+[Tampon](https://x.com/thekitze/status/2137107194650698108) is on the way 😂. I'm also a fan of Diablo, so you
+can see the resemblance in the logo, and the name was too cool not to own 👹 🩸.
+
 ## Not here yet
 
 - **Windows.** Bloody Meld runs on macOS and Linux only.
@@ -103,3 +131,7 @@ paste paths.
 
 GPL version 2 or later, like Meld, whose design, colours and merge rules this program follows. See
 [COPYING](COPYING).
+
+The Meld icon above is by the GNOME Design Team
+([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)), and the Blood icon comes from
+[Blood](https://github.com/anomalyco/blood) (MIT).
