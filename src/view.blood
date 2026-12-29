@@ -14,6 +14,7 @@ pub fn draw(a: meld.app.App, mut v: ui.View<meld.app.Msg>) {
                 for (key, mods, cmd) in meld.app.shortcuts() { v.key(key, mods, .Do(cmd)) }
                 if a.finding { v.key(.Escape, ui.Mods {}, .Cancel) }
             }
+            if meld.app.on_mac() { title_bar(mut v, a, p) }
             toolbar(mut v, a, p)
             tab_strip(mut v, a, p)
             banner(mut v, a, p)
@@ -75,10 +76,22 @@ priv fn banner(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
 
 priv fn gap(mut v: ui.View<meld.app.Msg>, key: str) { v.spacer(key, .Fixed { pt: 10.0 }, .Fixed { pt: 1.0 }) }
 
+/// The window's name, level with the buttons macOS puts on the left.
+priv fn title_bar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.gutter) })
+    v.col("title", ui.Box { h: .Fixed { pt: meld.app.title_bar() }, style: st }) { mut v =>
+        let _ = v.paint_text("Bloody Meld", ui.PaintText { at: ui.Rect.new(0.0, 6.0, a.w, 18.0), color: p.dim, font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
+    }
+    v.decorative()
+}
+
 priv fn toolbar(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Palette) {
     let st = v.style(ui.Style { bg: .Some(p.gutter), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
     let t = a.tabs[a.cur]
     v.row("toolbar", ui.Box { h: .Fixed { pt: meld.app.TOOLBAR }, gap: 2.0, align: .Center, style: st }) { mut v =>
+        v.image("logo", ui.Size { w: 30.0, h: 30.0 }, a.logo)
+        v.describe_image("Bloody Meld")
+        v.spacer("after", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
         if !(t.kind is .New) { tool(mut v, p, "New", .NewTab) }
         match t.kind {
             .New => {}

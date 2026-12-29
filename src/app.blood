@@ -155,7 +155,11 @@ pub struct App {
     pub browse: Option<Want> = .None
     pub job: Option<Job> = .None
     pub dropped: Vec<ui.ImageId> = []
+    pub logo: ui.ImageId = ui.ImageId.none()
 }
+
+/// On a Mac the content reaches behind the title bar, so this much stays free for the window's buttons.
+pub fn title_bar() -> f32 { if on_mac() { 28.0 } else { 0.0 } }
 
 pub const TOOLBAR: f32 = 44.0
 pub const TABS: f32 = 34.0
@@ -513,14 +517,14 @@ pub fn App.banner(a: App) -> Option<(str, str, Cmd)> {
 /// The height of the version control output: less in a low window, so the commit button still fits.
 pub fn App.console(a: App) -> f32 {
     if !a.prefs.git.console { return 0.0 }
-    let rest = TOOLBAR + TABS + STATUS + FINDBAR + NOTE + meld.fileview.HEADER + (if a.banner() is .Some(_) { BANNER } else { 0.0 }) + 80.0
+    let rest = title_bar() + TOOLBAR + TABS + STATUS + FINDBAR + NOTE + meld.fileview.HEADER + (if a.banner() is .Some(_) { BANNER } else { 0.0 }) + 80.0
     std.num.clamp<f32>(a.h - rest, 0.0, CONSOLE)
 }
 
 /// The height left for rows or lines.
 pub fn App.page(a: App) -> f32 {
     let t = a.tabs[a.cur]
-    let bars = TOOLBAR + TABS + STATUS + (if a.finding { FINDBAR } else { 0.0 }) + (if a.banner() is .Some(_) { BANNER } else { 0.0 })
+    let bars = title_bar() + TOOLBAR + TABS + STATUS + (if a.finding { FINDBAR } else { 0.0 }) + (if a.banner() is .Some(_) { BANNER } else { 0.0 })
     let extra = if t.kind is .Vc { NOTE + FINDBAR + a.console() } else { 0.0 }
     std.num.max<f32>(a.h - bars - extra - meld.fileview.HEADER, 40.0)
 }

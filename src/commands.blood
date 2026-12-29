@@ -310,7 +310,7 @@ pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Menu { which } => {
             // Under its button, or where the menu that leads to it was.
             let slot: f32 = match which { .Changes => 4.0, .Filters => 3.0, .View => 2.0, _ => 1.0 }
-            a.show_menu(which, a.w - 8.0 - slot * MENU, TOOLBAR - 4.0, mut cmds)
+            a.show_menu(which, a.w - 8.0 - slot * MENU, title_bar() + TOOLBAR - 4.0, mut cmds)
         }
         .Theme { to } => {
             a.prefs.theme = to

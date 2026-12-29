@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 APP = build/Bloody Meld.app
 
-bloody-meld: package.blood package.lock $(wildcard src/*.blood)
+bloody-meld: package.blood package.lock $(wildcard src/*.blood native/*)
 	blood build -o bloody-meld
 
 .PHONY: check install app clean

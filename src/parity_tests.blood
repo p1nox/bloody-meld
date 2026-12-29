@@ -99,7 +99,7 @@ test "swapping, patches, read-only and sync points" {
         r.send(.Submit)
         assert std.sys.Fs.read_text("$dir/out.patch")?.contains("-one\n+two\n")
         r.send(.Do(.Lock))
-        r.click(400.0, TEXT_Y + 5.0)
+        r.click(400.0, text_y() + 5.0)
         r.input(.Commit { text: "!" })
         r.press(.NextPane)
         r.input(.Commit { text: "!" })
@@ -256,7 +256,7 @@ test "pictures, saved comparisons, and other encodings" {
         std.sys.Fs.write("$dir/a.txt", [207, 240, 232, 226, 229, 242, 10])?
         r.press(.Refresh)
         assert line(r, 0, 0) != "Привет"
-        r.click(400.0, TEXT_Y + 5.0)
+        r.click(400.0, text_y() + 5.0)
         r.send(.Do(.ReadAs { ix: 5 }))
         assert line(r, 0, 0) == "Привет"
         r.input(.Commit { text: "!" })
@@ -279,7 +279,7 @@ test "spaces for tabs, scrolling apart, and what is said about equal files" {
         assert r.held.app.banner() is .Some(b) && b.0 == "The files differ in their line endings only: LF, CRLF"
         r.send(.Do(.Hush))
         assert r.held.app.banner() is .None
-        r.click(400.0, TEXT_Y + 5.0)
+        r.click(400.0, text_y() + 5.0)
         r.key(.Home, ui.Mods {})
         r.key(.Tab, ui.Mods {})
         assert line(r, 0, 0) == "\tline 0"
@@ -350,7 +350,7 @@ test "a save that fails or isn't sure never counts as saved" {
         defer { let _ = try std.sys.Fs.remove_tree(dir) }
         files(dir, "one\n", "two\n")?
         let r = rig(["$dir/a.txt", "$dir/b.txt"])
-        r.click(400.0, TEXT_Y + 5.0)
+        r.click(400.0, text_y() + 5.0)
         r.input(.Commit { text: "日" })
         // Another program changed the file: saving while quitting has to stop and ask.
         std.sys.write_text("$dir/a.txt", "theirs\n")?

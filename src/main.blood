@@ -75,20 +75,25 @@ priv fn launch(job: meld.app.Job) -> Running needs { std.sys.Process } fails { s
     Running { child: move child, dir: job.dir.clone(), command: std.text.join(job.argv, " ") }
 }
 
-/// Prints the help, with the logo when this is a terminal that can show it.
+/// Prints the help, under the logo when this is a terminal that can show it.
 priv fn show_help() needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let deep = (std.sys.Env.var("COLORTERM") ?? "") is "truecolor" | "24bit"
     let colors = deep || (std.sys.Env.var("TERM") ?? "").contains("256color")
     // A forced colour setting is no reason to put colours in a file, so this has to be a terminal.
     let shows = colors && std.sys.Stdio.is_tty(1) && std.sys.ColorMode.Auto.is_enabled(1)
     let cols = (try std.os.term_winsize(1)).ok().map { move s => s.cols } ?? 0
-    let top = meld.cli.USAGE.trim_end()
-    let first = if shows && cols >= 80 { meld.cinder.beside(top, deep) } else { "$top\n" }
-    let _ = try std.sys.Stdio.write_out("$first\n${meld.cli.OPTIONS.trim()}\n")
+    let logo = if shows && cols.to_u64() >= meld.cinder.WIDTH { meld.cinder.banner(deep) } else { "" }
+    let _ = try std.sys.Stdio.write_out("${logo}Bloody Meld ${meld.cli.VERSION}\n\n${meld.cli.USAGE.trim()}\n")
 }
 
+/// What macOS shows in the Dock for a program that isn't in an app.
+@target(os: "macos")
+extern service Dock { fn icon(png: [u8]) = "bloody_meld_dock_icon" }
+
+priv fn dock_icon(png: [u8]) needs { Dock } { if std.os.target() is .MacOs { Dock.icon(png) } }
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.os.Libc, Dock, ui.WindowHost, ui.desktop.Host.Live } {
         let args = meld.cli.parse(std.os.args()) catch {
             meld.cli.Usage { why } => {
                 std.sys.Stdio.eprintln("bloody-meld: $why")
@@ -140,6 +145,13 @@ pub fn main() -> u8 {
             if !started {
                 started = true
                 a.named = true
+                let logo = meld.cinder.png()
+                dock_icon(logo)
+                // Close to the size it is drawn at, so it stays smooth. Without it, the rest still works.
+                try {
+                    let small = image.resize(image.decode(logo, image.Caps.default())?, 64, 64)?
+                    let _ = r.with_window(ui.app.MAIN) { mut w => a.logo = w.upload_image(small.pixels, 64, 64) }
+                } catch { _ => {} }
                 let _ = r.send(mut a, ui.app.MAIN, .Tab { ix: a.cur }, |mut s, move m, mut cmds| s.on(move m, mut cmds))
             }
             let now = std.sys.Clock.now()
