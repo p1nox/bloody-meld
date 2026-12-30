@@ -21,7 +21,7 @@ plain() { "$@" > "$tmp/said"; ! grep -q "$(printf '\033')" "$tmp/said"; }
 terminal() { # runs a command in a terminal of 100 columns
   if [ "$(uname)" = Darwin ]; then script -q /dev/null sh -c "stty cols 100; $1" < /dev/null; else script -qec "stty cols 100; $1" /dev/null < /dev/null; fi
 }
-logo() { terminal "TERM=xterm-256color COLORTERM= '$bm' $1" > "$tmp/said"; grep -q '38;5;' "$tmp/said"; }
+logo() { terminal "unset NO_COLOR; TERM=xterm-256color COLORTERM= '$bm' $1" > "$tmp/said"; grep -q '38;5;' "$tmp/said"; }
 
 echo "The program itself:"
 version=$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)
@@ -43,4 +43,8 @@ ok "check outside a repository says so" gives 2 "$bm" check
 printf 'one\ntwo\n' > a; printf 'one\n2\n' > b
 ok "it draws a comparison without a window" gives 0 "$bm" a b --headless-render "$tmp/a.png" --frames 3
 ok "and that is a picture" says "PNG" file "$tmp/a.png"
+printf 'one\nother\n' > c
+ok "an unsaved merge renders without waiting for a save decision" gives 0 "$bm" --auto-merge b a c -o result --headless-render "$tmp/merge.png" --frames 3
+ok "the merge picture exists" says "PNG" file "$tmp/merge.png"
+ok "rendering leaves the result unsaved" test ! -e result
 exit $failed

@@ -257,3 +257,48 @@ test "finding a name opens the closed folder it is in" {
     vc.find(true, 500.0)
     assert vc.current() is .None
 }
+
+test "subdirectory commit with stale index" {
+    provide { std.sys.Host } {
+        let dir = repo("external")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "mkdir sub && echo a >sub/in && echo b >out && git add . && git commit -qm base && echo A >sub/in && git add sub/in")?
+        let r = meld.app.rig(["$dir/sub"])
+        assert r.held.app.tabs[0].vc.elsewhere == 0
+        r.held.app.set_note(0, "inside only")
+        sh(dir, "echo B >out && git add out")?
+        r.send(.Do(.Commit))
+        assert r.held.app.modal is .Confirm { act: .Commit { outside: _ }, title: _, body: _, yes: _, other: _ }
+        assert std.text.from_utf8_lossy(git(dir, ["show", "HEAD:out"])?) == "b\n"
+        sh(dir, "echo C >extra && git add extra")?
+        r.send(.Submit)
+        assert r.held.app.modal is .Confirm { act: .Commit { outside }, title: _, body: _, yes: _, other: _ } && outside.len() == 2
+        r.send(.Submit)
+        assert std.text.from_utf8_lossy(git(dir, ["show", "HEAD:out"])?) == "B\n"
+    }
+}
+
+test "the repository root keeps a trailing space" {
+    provide { std.sys.Host } {
+        let dir = repo("space")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "git init -q 'project ' && echo change > 'project /item'")?
+        let vc = Vc.open("$dir/project ", meld.prefs.Git {})?
+        assert vc.root == "$dir/project " && vc.items.len() == 1 && vc.items[0].path == "item"
+    }
+}
+
+test "commit uses the current index after an external git add" {
+    provide { std.sys.Host } {
+        let dir = repo("staged")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "mkdir sub && echo a >sub/in && echo b >out && git add . && git commit -qm base && echo A >sub/in")?
+        let r = meld.app.rig(["$dir/sub"])
+        r.held.app.set_note(0, "inside")
+        sh(dir, "git add sub/in")?
+        r.send(.Do(.Commit))
+        assert r.held.app.tabs[0].vc.message == "Committed"
+        assert std.text.from_utf8_lossy(git(dir, ["show", ":sub/in"])?) == "A\n"
+        assert std.text.from_utf8_lossy(git(dir, ["show", "HEAD:sub/in"])?) == "A\n"
+    }
+}

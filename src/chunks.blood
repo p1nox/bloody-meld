@@ -272,16 +272,66 @@ pub fn pull_all(changes: [Change], from: u64, to: u64, theirs: [str], ours: [str
     out
 }
 
-/// The middle pane with every non-conflicting change from both sides. Conflicts keep its own lines.
-pub fn merge_all(changes: [Change], left: [str], mid: [str], right: [str]) -> Vec<str> {
+/// Keep the ancestor in a manual merge. In automatic mode mark every unresolved
+/// line, including a conflict over two insertions at the same empty position.
+priv fn unresolved(mut out: Vec<str>, base: [str], mark: bool) {
+    if mark && base.is_empty() { out.push("(??)") }
+    for l in base { out.push(if mark { "(??)$l" } else { l.clone() }) }
+}
+
+/// For overlapping deletions, both sides agree to remove the intersection.
+/// Leave only lines deleted by one side for the user to decide.
+priv fn shared_deletions(mut out: Vec<str>, l: [str], base: [str], r: [str], mark: bool) -> bool {
+    let left = piece(base, l, diff.Options {})
+    let right = piece(base, r, diff.Options {})
+    for c in left { if !(c.tag is .Delete) { return false } }
+    for c in right { if !(c.tag is .Delete) { return false } }
+    let (i, j, last) = (0u64, 0u64, 0u64)
+    while i < left.len() && j < right.len() {
+        let start = std.num.max<u64>(left[i].a0, right[j].a0)
+        let end = std.num.min<u64>(left[i].a1, right[j].a1)
+        if start < end {
+            if last < start { unresolved(mut out, base[last..start], mark) }
+            last = end
+        }
+        if left[i].a1 == end { i += 1 }
+        if right[j].a1 == end { j += 1 }
+    }
+    if last < base.len() { unresolved(mut out, base[last..base.len()], mark) }
+    true
+}
+
+/// As in Meld's AutoMergeDiffer, compare the two replacements with each other.
+/// A side of the same length as the ancestor gives positions for the disputed lines.
+priv fn reconcile(mut out: Vec<str>, l: [str], base: [str], r: [str], mark: bool) {
+    if l.len() < base.len() && r.len() < base.len() && shared_deletions(mut out, l, base, r, mark) { return }
+    let use_left = l.len() == base.len()
+    if l.is_empty() || r.is_empty() || (!base.is_empty() && !use_left && r.len() != base.len()) {
+        unresolved(mut out, base, mark)
+        return
+    }
+    let last: u64 = 0
+    for c in piece(l, r, diff.Options {}) {
+        for line in l[last..c.a0] { out.push(line.clone()) }
+        let (start, end) = if base.is_empty() { (0u64, 0u64) } else if use_left { (c.a0, c.a1) } else { (c.b0, c.b1) }
+        unresolved(mut out, base[start..end], mark)
+        last = c.a1
+    }
+    for line in l[last..l.len()] { out.push(line.clone()) }
+}
+
+/// The middle pane with every non-conflicting change from both sides.
+pub fn merge_all(changes: [Change], left: [str], mid: [str], right: [str], mark: bool = false) -> Vec<str> {
     let out: Vec<str> = []
     let last: u64 = 0
     for c in changes {
-        if c.is_conflict() { continue }
-        let on_left = c.left is .Some(_)
-        let .Some(k) = (if on_left { c.left } else { c.right }) else { continue }
+        let .Some(k) = (if c.left is .Some(_) { c.left } else { c.right }) else { continue }
         for s in mid[last..k.a0] { out.push(s.clone()) }
-        if on_left {
+        if c.is_conflict() && c.left is .Some(l) && c.right is .Some(r) {
+            reconcile(mut out, left[l.b0..l.b1], mid[k.a0..k.a1], right[r.b0..r.b1], mark)
+        } else if c.is_conflict() {
+            unresolved(mut out, mid[k.a0..k.a1], mark)
+        } else if c.left is .Some(_) {
             for s in left[k.b0..k.b1] { out.push(s.clone()) }
         } else {
             for s in right[k.b0..k.b1] { out.push(s.clone()) }

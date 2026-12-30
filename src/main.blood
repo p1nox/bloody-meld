@@ -18,7 +18,7 @@ priv fn shell(a: meld.app.App, mut sh: ui.app.Shell<ui.app.Main, meld.app.Msg>) 
 
 /// A window showing what the command line asked for.
 priv fn start(args: meld.cli.Args, move prefs: meld.prefs.Prefs, keep: bool) -> meld.app.App needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let a = meld.app.App { w: prefs.width, h: prefs.height, pt: prefs.font_size, keep }
+    let a = meld.app.App { w: prefs.width, h: prefs.height, pt: prefs.font_size, keep, rendering: args.render }
     a.options.ignore_blank = prefs.ignore_blank
     a.prefs = move prefs
     a.follow_system()
@@ -46,7 +46,10 @@ priv fn choose(want: meld.app.Want) -> Result<str, str> needs { std.sys.Process,
     for words in [gnome.clone(), kde.clone()] {
         let cmd = std.sys.command(words[0])
         for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
-        if (try std.sys.Process.run_status(cmd)).ok() is .Some(out) { return .Ok(out.stdout.trim().clone()) }
+        if (try std.sys.Process.run_status(cmd)).ok() is .Some(out) {
+            let s = out.stdout
+            return .Ok(if s.ends_with("\n") { s[0..s.len() - 1].clone() } else { s.clone() })
+        }
     }
     .Err("Install zenity or kdialog to choose files, or type the path")
 }
@@ -166,7 +169,7 @@ pub fn main() -> u8 {
         }
         if args.check || args.conflicts is .Some(_) { return for_agents(args) }
         // Before any window opens, see if there is one already.
-        if args.newtab && !args.tabs.is_empty() && meld.app.hand_over(args) { return 0 }
+        if !args.render && args.newtab && !args.tabs.is_empty() && meld.app.hand_over(args) { return 0 }
         let (prefs, problem) = meld.prefs.load()
         let a = start(args, move prefs, !args.render)
         a.notice = move problem

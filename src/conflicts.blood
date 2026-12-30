@@ -44,6 +44,8 @@ pub struct Report {
     pub theirs: Branch
     /// Conflicts that were there and are resolved now.
     pub resolved: u64 = 0
+    /// Text conflicts with no remaining markers, still awaiting git add or git rm.
+    pub pending: Vec<str> = []
     pub conflicts: Vec<Conflict> = []
     pub merged: Vec<Merged> = []
 }
@@ -108,7 +110,7 @@ priv fn has_path(dir: str, name: str) -> bool needs { std.sys.Fs, std.sys.Proces
 /// The merge that is waiting in the working copy, or the one with `branch` that could be made.
 /// `done` also takes a merge that is the last commit.
 priv fn find(dir: str, branch: str, done: bool) -> Merge needs { std.sys.Fs, std.sys.Process } fails { meld.vc.Failed } {
-    let root = std.text.from_utf8_lossy(meld.vc.git(dir, ["rev-parse", "--show-toplevel"])?).trim_end().clone()
+    let root = meld.vc.git_root(dir)?
     let head = commit_of(root, "HEAD")
     if head.is_empty() { fail meld.vc.Failed { why: "There is no commit here yet" } }
     let here = ask(root, ["symbolic-ref", "--short", "--quiet", "HEAD"]).trim().clone()
@@ -135,12 +137,24 @@ priv fn find(dir: str, branch: str, done: bool) -> Merge needs { std.sys.Fs, std
         }
         return m
     }
+    // A stash or squash can leave unmerged entries without a MERGE_HEAD. In
+    // that case checking the previous commit would describe a different merge.
+    if !unmerged(root)?.is_empty() { fail meld.vc.Failed { why: "Git still has unmerged files outside a supported merge, rebase, cherry-pick or revert" } }
     let (first, second) = (commit_of(root, "HEAD^1"), commit_of(root, "HEAD^2"))
     if done && !second.is_empty() {
         return Merge { operation: "merge", root, ours: Branch { name: "HEAD^1", commit: first }, theirs: Branch { name: "HEAD^2", commit: second }, result: head }
     }
-    if !ask(root, ["ls-files", "-u"]).is_empty() { fail meld.vc.Failed { why: "These conflicts don't come from a merge, rebase, cherry-pick or revert, so there is nothing to say where they come from" } }
     fail meld.vc.Failed { why: if done { "No merge is waiting here, and the last commit isn't a merge" } else { "No merge is waiting here. To see what would conflict, name a branch: bloody-meld conflicts <branch>" } }
+}
+
+/// Git separates the stage information from the path with the first tab.
+priv fn unmerged(root: str) -> Vec<str> needs { std.sys.Process } fails { meld.vc.Failed } {
+    let paths: Vec<str> = []
+    for entry in std.text.from_utf8_lossy(meld.vc.git(root, ["ls-files", "-u", "-z"])?).split("\0") {
+        if (try entry.find("\t")).ok() is .Some(tab) { paths.push(entry[tab + 1..entry.len()].clone()) }
+    }
+    paths.dedup()
+    paths
 }
 
 /// A branch at this commit, or the start of its number.
@@ -219,11 +233,15 @@ priv fn Merge.log(m: Merge, which: [str]) -> Vec<Commit> needs { std.sys.Process
     out
 }
 
-/// The lines of something Git keeps, `.None` when it isn't text.
-priv fn lines_of(dir: str, name: str) -> Option<Vec<str>> needs { std.sys.Process } {
+priv fn blob_text(dir: str, name: str) -> Option<meld.buffer.Text> needs { std.sys.Process } {
     let r = ran(dir, ["cat-file", "blob", name.clone()]) catch { _ => return .None }
     if r.code != 0 { return .None }
-    text_of(r.out)
+    meld.buffer.decode(r.out)
+}
+
+/// The lines of something Git keeps, `.None` when it isn't text.
+priv fn lines_of(dir: str, name: str) -> Option<Vec<str>> needs { std.sys.Process } {
+    blob_text(dir, name).map { move t => t.lines.clone() }
 }
 
 priv fn text_of(bytes: [u8]) -> Option<Vec<str>> { meld.buffer.decode(bytes).map { move t => t.lines.clone() } }
@@ -245,13 +263,20 @@ priv fn closes(l: str) -> bool { l.starts_with(">>>>>>> ") }
 
 // shortcut: a line of exactly seven `=` inside a conflict is taken for the marker, compare with the
 // text of both sides if files with such lines turn up
-priv fn read(lines: [str]) -> Marked {
+priv fn read(lines: [str], markers: [u64] = []) -> Marked {
     let m = Marked {}
     let i: u64 = 0
+    let next: u64 = 0
     while i < lines.len {
         let end = i + 1
         if opens(lines[i]) { while end < lines.len && !closes(lines[end]) && !opens(lines[end]) { end += 1 } }
         if !opens(lines[i]) || end == lines.len || opens(lines[end]) {
+            // Keep stray markers in the text used to align the two versions.
+            // A one-line hunk lets places() match them alongside complete blocks.
+            while next < markers.len && markers[next] < i { next += 1 }
+            if next < markers.len && markers[next] == i {
+                m.hunks.push(Hunk { at: i, end: i + 1, o: m.ours.len(), ours: [lines[i].clone()] })
+            }
             m.ours.push(lines[i].clone())
             m.theirs.push(lines[i].clone())
             m.ours_at.push(m.both.len())
@@ -312,9 +337,11 @@ priv fn after(changes: [meld.chunks.Chunk], x: u64) -> u64 {
     across(changes, x)
 }
 
+struct Place { lines: Option<Vec<u64>> = .None, partial: bool = false }
+
 /// For every conflict in `whole` its first and last line in the file as it is now, if it is still there.
-priv fn places(whole: Marked, now: Marked) -> Vec<Option<Vec<u64>>> {
-    let out: Vec<Option<Vec<u64>>> = [.None for _ in whole.hunks]
+priv fn places(whole: Marked, now: Marked) -> Vec<Place> {
+    let out = [Place {} for _ in whole.hunks]
     let moved = changes(now.ours, whole.ours)
     for h in now.hunks {
         let from = across(moved, h.o)
@@ -330,7 +357,8 @@ priv fn places(whole: Marked, now: Marked) -> Vec<Option<Vec<u64>>> {
             if best is .None || (best is .Some((_, s)) && score < s) { best = .Some((i, score)) }
         }
         if best is .Some((i, _)) {
-            out[i] = .Some(if out[i] is .Some(had) { [had[0], h.end] } else { [h.at + 1, h.end] })
+            let first = if out[i].lines is .Some(had) { had[0] } else { h.at + 1 }
+            out[i] = Place { lines: .Some([first, h.end]), partial: out[i].partial || h.end == h.at + 1 }
         }
     }
     out
@@ -457,7 +485,8 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
     let m = find(dir, branch, false)?
     let (tree, files) = m.again()?
     let out = Report { operation: m.operation.clone(), root: m.root.clone(), ours: m.ours.clone(), theirs: m.theirs.clone() }
-    let waiting = ask(m.root, ["ls-files", "-u", "-z"])
+    let waiting = if m.live { unmerged(m.root)? } else { [] }
+    let result = m.staged()
     let added: Vec<Related> = []
     if !files.is_empty() { for theirs in [false, true] { added.append_cloned(m.added(theirs)) } }
     for f in files {
@@ -466,7 +495,7 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
         let whole = if f.odd { Marked {} } else { read(lines_of(m.root, "$tree:${f.path}") ?? []) }
         if whole.hunks.is_empty() {
             // Deleted, renamed, a picture: it is about the whole file, and Git knows if it is decided.
-            if m.live && !waiting.contains("\t${f.path}\0") {
+            if m.live && !waiting.contains(f.path) {
                 out.resolved += 1
                 continue
             }
@@ -479,15 +508,20 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
         }
         let ours: Vec<str> = sides[1].clone() ?? []
         let theirs: Vec<str> = sides[2].clone() ?? []
-        let now: Vec<Option<Vec<u64>>> = [.None for _ in whole.hunks]
+        let now = [Place {} for _ in whole.hunks]
         if m.live {
-            let bytes = (try std.sys.Fs.read(std.path.join(m.root, f.path))).ok() ?? []
-            now = places(whole, read(text_of(bytes) ?? []))
+            let pending = waiting.contains(f.path)
+            let bytes = if pending { m.now(f.path) } else { result.now(f.path) }
+            let lines = if bytes is .Some(b) { text_of(b) ?? [] } else { [] }
+            now = places(whole, read(lines, marker_lines(lines, ours, theirs)))
+            if pending && !(now.any { place => place.lines is .Some(_) }) {
+                out.pending.push(f.path.clone())
+            }
         }
         let (to_ours, to_theirs) = (changes(whole.ours, ours), changes(whole.theirs, theirs))
         let some = false
         for i in 0..whole.hunks.len() {
-            if m.live && now[i] is .None {
+            if m.live && now[i].lines is .None {
                 out.resolved += 1
                 continue
             }
@@ -498,7 +532,7 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
             for l in [h.theirs.clone(), h.base.clone()] { names.append_cloned(functions(l)) }
             if above(ours, o) is .Some(l) { names.append_cloned(functions([l])) }
             out.conflicts.push(Conflict {
-                id: "${f.path}#${i + 1}", file: f.path.clone(), kind: kind(f), lines: now[i].clone()
+                id: "${f.path}#${i + 1}", file: f.path.clone(), kind: if now[i].partial { "markers" } else { kind(f) }, lines: now[i].lines.clone()
                 base: if f.ids[0].is_empty() { .None } else { .Some(joined(h.base)) }
                 ours: Side { text: .Some(joined(h.ours)), commits: m.commits(false, our_path, .Some((o, o + h.ours.len())), ours.len()) }
                 theirs: Side { text: .Some(joined(h.theirs)), commits: m.commits(true, their_path, .Some((t, t + h.theirs.len())), theirs.len()) }
@@ -535,6 +569,10 @@ pub fn Report.text(r: Report) -> str {
     let done = if r.resolved > 0 { ", ${r.resolved} resolved" } else { "" }
     let doing = match r.operation { "merge" => "Merging ${r.theirs.name} into ${r.ours.name}", "rebase" => "Rebasing ${r.theirs.name} onto ${r.ours.name}", "revert" => "Reverting ${r.theirs.name}", _ => "Picking ${r.theirs.name}" }
     let out = if r.conflicts.is_empty() { "$doing: no conflicts$done\n" } else { "$doing: ${many(r.conflicts.len(), "conflict")} in ${many(files.len(), "file")}$done\n" }
+    if !r.pending.is_empty() {
+        out.push("\nAwaiting git add or git rm\n")
+        for path in r.pending { out.push("  $path\n") }
+    }
     for c in r.conflicts {
         let lines = if c.lines is .Some(l) { ", lines ${l[0]}–${l[1]}" } else { "" }
         out.push("\n${c.id}  ${c.kind}$lines\n")
@@ -568,11 +606,15 @@ priv fn telling(l: str) -> bool {
     false
 }
 
+priv fn marker_lines(lines: [str], ours: [str], theirs: [str]) -> Vec<u64> {
+    [i for i in 0..lines.len if (opens(lines[i]) || lines[i].starts_with("(??)") || closes(lines[i]) || lines[i].starts_with("||||||| ")) && !holds(ours, lines[i]) && !holds(theirs, lines[i])]
+}
+
 /// Compares a file with the merge Git made of it. `whole` still has the markers.
 priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: [str]) -> Vec<Finding> {
     let out: Vec<Finding> = []
     let whole = read(whole_lines)
-    let marks: Vec<u64> = [i for i in 0..result.len if (opens(result[i]) || closes(result[i]) || result[i].starts_with("||||||| ")) && !holds(ours, result[i]) && !holds(theirs, result[i])]
+    let marks = marker_lines(result, ours, theirs)
     if !marks.is_empty() {
         out.push(Finding { file: file.clone(), line: .Some(marks[0] + 1), what: "markers", say: "There are still conflict markers here" })
         // Nothing else can be said about a file that isn't finished.
@@ -623,7 +665,10 @@ priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: 
     for c in moved {
         if (inside.any { p => c.a0 <= p.1 && c.a1 >= p.0 }) { continue }
         let (was, now) = (filled(whole.both[c.a0..c.a1]), filled(result[c.b0..c.b1]))
-        if was.is_empty() && now.is_empty() { continue }
+        if was.is_empty() && now.is_empty() {
+            out.push(Finding { file: file.clone(), line: .Some(c.b0 + 1), what: "outside", say: "Blank lines or the final newline changed outside the conflicts" })
+            continue
+        }
         let from: Option<bool> = .None
         for k in kept {
             let gone = was.any { l => k.after.contains(l) && !k.before.contains(l) && fewer(result, whole.both, l) }
@@ -667,15 +712,50 @@ priv fn Merge.has(m: Merge, path: str) -> bool needs { std.sys.Fs, std.sys.Proce
 /// What Git calls the contents of a file in a commit, or in the index without one. Empty when it isn't there.
 priv fn id_of(dir: str, name: str) -> str needs { std.sys.Process } { ask(dir, ["rev-parse", "--verify", "--quiet", name.clone()]).trim().clone() }
 
+/// Both reports inspect the same stage-zero blobs. Only unmerged paths
+/// lack stage zero and must be read from the working tree.
+priv fn Merge.staged(m: Merge) -> Merge {
+    let result = m.clone()
+    if m.live { result.result = ":0" }
+    result
+}
+
 /// A file as the merge left it, `.None` when it can't be read. Of a link it is where that leads, as in Git.
 priv fn Merge.now(m: Merge, path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } {
     if m.result.is_empty() {
         let at = std.path.join(m.root, path)
-        if (try std.sys.Fs.lstat(at)).ok() is .Some(l) && l.kind is .Symlink { return (try std.sys.Fs.read_link(at)).ok().map { move to => std.bytes.of_str(to) } }
+        let .Some(l) = (try std.sys.Fs.lstat(at)).ok() else { return .None }
+        if l.kind is .Symlink { return (try std.sys.Fs.read_link(at)).ok().map { move to => std.bytes.of_str(to) } }
+        if !(l.kind is .File) { return .None }
         return (try std.sys.Fs.read(at)).ok()
     }
     let r = ran(m.root, ["cat-file", "blob", "${m.result}:$path"]) catch { _ => return .None }
     if r.code == 0 { .Some(r.out.clone()) } else { .None }
+}
+
+priv fn unmerged_finding(path: str) -> Finding {
+    Finding { file: path.clone(), what: "unmerged", say: "Git still has this file in conflict: git add it, or git rm it, when it is done" }
+}
+
+priv fn terminated(t: meld.buffer.Text) -> bool {
+    t.lines.len() > 1 && t.lines[t.lines.len() - 1].is_empty()
+}
+
+/// Git can add a newline to fit its closing marker. Compare the resolution
+/// with the two actual inputs, wherever they agree on the file's format.
+priv fn format_change(ours: meld.buffer.Text, theirs: meld.buffer.Text, result: meld.buffer.Text) -> Option<str> {
+    if terminated(ours) == terminated(theirs) && terminated(ours) != terminated(result) {
+        return .Some(if terminated(result) { "A final newline was added" } else { "The final newline is missing" })
+    }
+    if ours.lines.len() > 1 && theirs.lines.len() > 1 && result.lines.len() > 1 &&
+        ours.eol == theirs.eol && result.eol != ours.eol {
+        return .Some("Line endings changed from ${ours.eol.name()} to ${result.eol.name()}")
+    }
+    if ours.encoding == theirs.encoding && result.encoding != ours.encoding &&
+        (ours.encoding is .Utf8Bom | .Utf16 { .. } || result.encoding is .Utf8Bom | .Utf16 { .. }) {
+        return .Some("Encoding changed from ${ours.encoding.name()} to ${result.encoding.name()}")
+    }
+    .None
 }
 
 /// Compares the result of a merge with both sides.
@@ -683,38 +763,68 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
     let m = find(dir, "", true)?
     let (tree, files) = m.again()?
     let out: Vec<Finding> = []
-    let waiting = if m.live { ask(m.root, ["ls-files", "-u", "-z"]) } else { "" }
+    let waiting = if m.live { unmerged(m.root)? } else { [] }
+    let result = m.staged()
     let paths: Vec<str> = []
     for f in files {
         paths.push(f.path.clone())
-        let bytes = m.now(f.path)
+        let pending = waiting.contains(f.path)
+        let bytes = if pending { m.now(f.path) } else { result.now(f.path) }
         let whole: Option<Vec<str>> = if f.odd { .None } else { lines_of(m.root, "$tree:${f.path}") }
         let found: Vec<Finding> = []
-        if bytes is .Some(b) && whole is .Some(w) && !read(w).hunks.is_empty() && text_of(b) is .Some(lines) {
-            found = look(f.path, w, lines_of(m.root, f.ids[1]) ?? [], lines_of(m.root, f.ids[2]) ?? [], lines)
-        } else if !waiting.contains("\t${f.path}\0") {
-            // `hash-object` would follow a link, so for one ask the index: it is decided there.
-            let id = if m.result.is_empty() && !f.odd { ask(m.root, ["hash-object", "--", f.path.clone()]).trim().clone() } else { id_of(m.root, "${m.result}:${f.path}") }
-            if decided(f, id, m.has(f.path)) is .Some(one) { found.push(one) }
+        if bytes is .Some(b) && whole is .Some(w) && !read(w).hunks.is_empty() && meld.buffer.decode(b) is .Some(text) {
+            let ours = blob_text(m.root, f.ids[1]) ?? meld.buffer.Text.empty()
+            let theirs = blob_text(m.root, f.ids[2]) ?? meld.buffer.Text.empty()
+            found = look(f.path, w, ours.lines, theirs.lines, text.lines)
+            if !(found.any { x => x.what is "markers" | "outside" }) && format_change(ours, theirs, text) is .Some(say) {
+                found.push(Finding { file: f.path.clone(), what: "outside", say: say.clone() })
+            }
+        } else if !pending {
+            let id = id_of(m.root, "${result.result}:${f.path}")
+            if decided(f, id, !id.is_empty()) is .Some(one) { found.push(one) }
         }
-        if waiting.contains("\t${f.path}\0") && !(found.any { x => x.what == "markers" }) {
-            found.push(Finding { file: f.path.clone(), what: "unmerged", say: "Git still has this file in conflict: git add it, or git rm it, when it is done" })
+        if pending && !(found.any { x => x.what == "markers" }) {
+            found.push(unmerged_finding(f.path))
         }
         out.append_cloned(found)
     }
-    // Files without a conflict should be as Git merged them.
-    let args: Vec<str> = ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", tree.clone()]
-    if !m.result.is_empty() { args.push(m.result.clone()) }
-    for path in ask(m.root, args).split("\0") {
-        if path.is_empty() || paths.contains(path) { continue }
+    for path in waiting { if !paths.contains(path) { out.push(unmerged_finding(path)) } }
+    // Compare the index (or completed commit) to Git's merge, including mode-only changes.
+    let args: Vec<str> = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff"]
+    if m.live { args.push("--cached") }
+    args.push(tree.clone())
+    if !m.live { args.push(m.result.clone()) }
+    args.push("--")
+    let entries = std.text.from_utf8_lossy(meld.vc.git(m.root, args)?).split("\0")
+    for k in 0..entries.len() / 2 {
+        let meta = entries[2 * k].split(" ")
+        let path = entries[2 * k + 1]
+        if waiting.contains(path) { continue }
+        if meta.len() >= 2 && meta[0] != ":000000" && meta[1] != "000000" && meta[0] != ":${meta[1]}" {
+            out.push(Finding { file: path.clone(), what: "outside", say: "File mode changed from ${meta[0][1..meta[0].len()]} to ${meta[1]}" })
+        }
+        if paths.contains(path) { continue }
         let whole = lines_of(m.root, "$tree:$path")
-        let lines: Option<Vec<str>> = if m.now(path) is .Some(b) { text_of(b) } else { .None }
+        let lines: Option<Vec<str>> = if result.now(path) is .Some(b) { text_of(b) } else { .None }
         let (ours, theirs) = (lines_of(m.root, "${m.ours.commit}:$path"), lines_of(m.root, "${m.theirs.commit}:$path"))
         if whole is .Some(w) && lines is .Some(l) && ours is .Some(o) && theirs is .Some(t) {
-            out.append_cloned(look(path, w, o, t, l))
+            // Decoding normalises line endings and removes byte-order marks.
+            // If Git reports distinct blobs, a text comparison alone can miss the edit.
+            if w == l && meta.len() >= 4 && meta[2] != meta[3] {
+                out.push(Finding { file: path.clone(), what: "outside", say: "File bytes changed outside the conflicts (check encoding and line endings)" })
+            } else {
+                out.append_cloned(look(path, w, o, t, l))
+            }
         } else {
-            let say = if !m.has(path) { "This file had no conflict, and it is gone" } else if id_of(m.root, "$tree:$path").is_empty() { "This file is new, and neither side has it" } else { "This file changed, and it had no conflict" }
+            let say = if !result.has(path) { "This file had no conflict, and it is gone" } else if id_of(m.root, "$tree:$path").is_empty() { "This file is new, and neither side has it" } else { "This file changed, and it had no conflict" }
             out.push(Finding { file: path.clone(), what: "outside", say })
+        }
+    }
+    if m.live {
+        let changed = meld.vc.git(m.root, ["diff", "--name-only", "-z", "--no-ext-diff", "--no-renames", "--"])?
+        for path in std.text.from_utf8_lossy(changed).split("\0") {
+            if path.is_empty() || waiting.contains(path) { continue }
+            out.push(Finding { file: path.clone(), what: "unstaged", say: "The working file differs from what is staged for the merge" })
         }
     }
     Check { ok: out.is_empty(), findings: move out }
@@ -723,7 +833,7 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
 const NOTE: str = "This can't tell whether the code works, so run the project's tests too."
 
 pub fn Check.text(c: Check) -> str {
-    if c.ok { return "Nothing to look at: every change of both sides is there, and nothing else.\n$NOTE\n" }
+    if c.ok { return "No missing changes or unexpected lines detected.\n$NOTE\n" }
     let out = "${many(c.findings.len(), "thing")} to look at\n"
     for f in c.findings {
         let line = if f.line is .Some(n) { ":$n" } else { "" }

@@ -186,7 +186,13 @@ pub fn App.entries(a: App, which: Which) -> Vec<Entry> {
         }
         .Recent => {
             let out: Vec<Entry> = [Entry { label: if a.recent.is_empty() { "Nothing yet" } else { "Recent comparisons" } }]
-            for i in 0..a.recent.len() { out.push(does(std.text.join([if p.is_empty() { "blank" } else { meld.fileview.tail(p, 30) } for p in a.recent[i]], " : "), .Recent { ix: i })) }
+            for i in 0..a.recent.len() {
+                let item = a.recent[i]
+                let paths = std.text.join([if p.is_empty() { "blank" } else { meld.fileview.tail(p, 30) } for p in item.paths], " : ")
+                let prefix = if item.merge { "Merge " } else { "" }
+                let suffix = if item.output.is_empty() { "" } else { " → ${meld.fileview.tail(item.output, 30)}" }
+                out.push(does("$prefix$paths$suffix", .Recent { ix: i }))
+            }
             out
         }
         .Messages => {
@@ -412,8 +418,8 @@ pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Website => a.start([if on_mac() { "/usr/bin/open" } else { "xdg-open" }, meld.cli.WEBSITE])
         .Recent { ix } => {
             if ix >= a.recent.len() { return }
-            let paths = a.recent[ix].clone()
-            if a.open(paths) {
+            let item = a.recent[ix].clone()
+            if a.open(item.paths, item.merge, item.output, true) {
                 cmds.focus(a.focus_id())
             }
         }
@@ -818,6 +824,24 @@ pub fn Tab.note(t: Tab) -> str {
     std.text.join(t.file.panes[0].text.lines, "\n").trim().clone()
 }
 
+pub fn App.confirm_commit(mut a: App, approved: [str]) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let t = a.cur
+    let outside = a.tabs[t].vc.staged_outside() catch { meld.vc.Failed { why } => {
+        a.tabs[t].vc.message = why
+        return
+    } }
+    let n = outside.len()
+    a.tabs[t].vc.elsewhere = n
+    if n == 0 || outside.view_of() == approved || a.tabs[t].note().is_empty() {
+        a.commit()
+        return
+    }
+    a.modal = .Confirm {
+        act: .Commit { outside: move outside }, title: "Commit more than this folder?", yes: "Commit all of it", other: ""
+        body: "${if n == 1 { "One file" } else { "$n files" }} outside ${a.tabs[t].vc.sub} ${if n == 1 { "is" } else { "are" }} staged too, and will be in the same commit."
+    }
+}
+
 pub fn App.commit(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let t = a.cur
     let text = a.tabs[t].note()
@@ -843,15 +867,7 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
             let page = a.page()
             a.tabs[t].vc.find(c is .FindNext, page)
         }
-        .Commit => {
-            let n = a.tabs[t].vc.elsewhere
-            if n == 0 || a.tabs[t].note().is_empty() { a.commit() } else {
-                a.modal = .Confirm {
-                    act: .Commit, title: "Commit more than this folder?", yes: "Commit all of it", other: ""
-                    body: "${if n == 1 { "One file" } else { "$n files" }} outside ${a.tabs[t].vc.sub} ${if n == 1 { "is" } else { "are" }} staged too, and will be in the same commit."
-                }
-            }
-        }
+        .Commit => a.confirm_commit([])
         .Message { ix } => if ix < a.messages.len() {
             let text = a.messages[ix].clone()
             a.set_note(t, text)

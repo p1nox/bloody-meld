@@ -112,7 +112,7 @@ test "scrolling one pane keeps matching lines level" {
 }
 
 test "saving writes the target, and never over a file that changed underneath" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
         std.sys.write_text("/a", "one\r\ntwo\r\n")?
         std.sys.write_text("/b", "one\r\n")?
         let f = started(FileDiff.open(["/a", "/b"]))
@@ -129,7 +129,7 @@ test "saving writes the target, and never over a file that changed underneath" {
 }
 
 test "files that can't be shown are locked, blank panes ask for a path" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
         std.sys.Fs.write("/bin", [0u8, 1u8])?
         let f = started(FileDiff.open(["/bin", "/missing"]))
         f.focus = 0
@@ -247,7 +247,7 @@ test "a locked pane stays as it is, whatever is pressed" {
     f.insert("x")
     f.panes[0].read_only = true
     f.step_history(true)
-    assert text(f, 0) == "xone\ntwo" && f.can_undo() && f.message == "This pane is read-only"
+    assert text(f, 0) == "xone\ntwo" && !f.can_undo() && f.message == "This pane is read-only"
     f.set_query("o")
     f.replace_all()
     assert f.message == "This pane is read-only"
@@ -343,5 +343,192 @@ test "a large file after many edits and undos is as if it was just opened" {
             y = m.1
         }
         assert f.panes[0].text.lines[x..f.panes[0].text.lines.len()] == f.panes[1].text.lines[y..f.panes[1].text.lines.len()]
+    }
+}
+
+test "saving keeps the file itself: its other names, its mode and its tags" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        let at = dir.path().clone()
+        std.sys.write_text("$at/a", "a long first line\nand another\n")?
+        assert meld.dirdiff.run("sh", ["-c", "cd \"$$1\" && chmod 750 a && ln a other && ln -s a link", "sh", at.clone()]) == ""
+        let mac = std.os.target() is .MacOs
+        if mac { assert meld.dirdiff.run("xattr", ["-w", "user.tag", "keep", "$at/a"]) == "" }
+        let f = started(FileDiff.open(["$at/link", ""]))
+        f.panes[0].text.lines = ["short"]
+        assert f.save(0, false) == .Done
+        assert std.sys.Fs.read_text("$at/a")? == "short" && std.sys.Fs.read_text("$at/other")? == "short"
+        assert std.sys.Fs.lstat("$at/link")?.kind is .Symlink && std.sys.Fs.stat("$at/a")?.mode % 512 == 0o750
+        if mac { assert meld.dirdiff.run("xattr", ["-p", "user.tag", "$at/a"]) == "" }
+        // The copy that was made to be safe is gone.
+        assert std.sys.Fs.list(at)?.len() == 3
+    }
+}
+
+test "a read-only file is locked, asks for another name, and is never replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        let (a, out) = ("${dir.path()}/a", "${dir.path()}/out")
+        std.sys.write_text(a, "old")?
+        assert !Pane.load(a).locked()
+        assert meld.dirdiff.run("chmod", ["444", a.clone()]) == ""
+        // Root may write anything, as in the container for Linux.
+        if meld.dirdiff.run("sh", ["-c", "test -w \"$$1\"", "sh", a.clone()]) == "" { return }
+        let f = started(FileDiff.open(["", a.clone()]))
+        assert f.panes[1].locked()
+        f.lock(1)
+        f.focus = 1
+        f.insert("new ")
+        assert f.save(1, false) == .NeedsPath && f.message.contains("read-only")
+        assert f.save(1, true) == .Failed && f.modified()
+        assert std.sys.Fs.read_text(a)? == "old"
+        // Also when it changed, as replacing it isn't possible.
+        assert meld.dirdiff.run("sh", ["-c", "chmod 644 \"$$1\" && echo newer > \"$$1\" && chmod 444 \"$$1\"", "sh", a.clone()]) == ""
+        assert f.save(1, false) == .NeedsPath
+        // The new file isn't locked.
+        let copy = started(FileDiff.open([a.clone(), ""]))
+        copy.save_as(0, "${dir.path()}/copy")
+        assert copy.save(0, true) == .Done && !copy.panes[0].locked()
+        std.sys.write_text(a, "old")?
+        if std.os.target() is .MacOs {
+            assert meld.dirdiff.run("sh", ["-c", "chmod 644 \"$$1\" && chflags uchg \"$$1\"", "sh", a.clone()]) == ""
+            defer { let _ = meld.dirdiff.run("chflags", ["nouchg", a.clone()]) }
+            assert Pane.load(a).locked()
+        }
+        // A merge into another file only needs that one to be writable.
+        let g = started(FileDiff.open([a.clone(), a.clone()]))
+        g.set_output(out)
+        assert !g.panes[1].locked() && g.save(1, false) == .Done && std.sys.Fs.read_text(out)? == "old"
+    }
+}
+
+test "the shorter pane can reach a missing final newline" {
+    let f = two("one", "one\n")
+    assert f.changes.len() == 1
+    assert f.current() == .Some(0) && f.neighbour(true, false) is .None
+    f.go_to_line(0)
+    assert f.neighbour(true, false) == .Some(0)
+    f.go_to(0)
+    assert f.current() == .Some(0) && f.neighbour(true, false) is .None
+}
+
+test "reload refreshes permissions and preserves a manual lock" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "a")?
+        let f = started(FileDiff.open(["$dir/a", ""]))
+        assert meld.dirdiff.run("chmod", ["444", "$dir/a"]) == ""
+        if !Pane.load("$dir/a").locked() { return }
+        f.reload()
+        assert f.panes[0].locked()
+        assert meld.dirdiff.run("chmod", ["644", "$dir/a"]) == ""
+        f.reload()
+        assert !f.panes[0].locked()
+        f.lock(0)
+        f.reload()
+        assert f.panes[0].locked()
+    }
+}
+
+test "read-as after output saved" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "base")?
+        let f = started(FileDiff.open(["", "$dir/a"]))
+        f.set_output("$dir/out")
+        f.focus = 1
+        f.insert("new")
+        assert f.save(1, false) == .Done
+        assert f.panes[1].read_as(.Utf8)
+        assert text(f, 1) == "newbase" && !f.panes[1].modified()
+    }
+}
+
+test "undo and redo skip locked panes without dropping their edits" {
+    let f = two("orig", "orig")
+    f.insert("one")
+    f.focus = 1
+    f.insert("two")
+    f.lock(1)
+    f.focus = 0
+    assert f.can_undo()
+    f.step_history(true)
+    assert text(f, 0) == "orig" && text(f, 1) == "twoorig"
+    f.step_history(false)
+    assert text(f, 0) == "oneorig"
+    f.lock(1)
+    f.step_history(true)
+    f.step_history(true)
+    assert text(f, 0) == "orig" && text(f, 1) == "orig"
+}
+
+test "unreadable output created by another writer" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "base")?
+        let f = started(FileDiff.open(["", "$dir/a"]))
+        f.set_output("$dir/out")
+        std.sys.write_text("$dir/out", "new external content")?
+        assert meld.dirdiff.run("chmod", ["200", "$dir/out"]) == ""
+        assert f.save(1, false) == .ChangedOnDisk
+        assert meld.dirdiff.run("chmod", ["600", "$dir/out"]) == ""
+        assert std.sys.Fs.read_text("$dir/out")? == "new external content"
+    }
+}
+
+test "repeating Merge all preserves the result and undo restores the ancestor" {
+    let f = started(FileDiff.new([pane("X\nb\nc\nd"), pane("a\nb\nc\nd"), pane("a\nb\nc\nY")]))
+    f.merge_all()
+    f.merge_all()
+    assert text(f, 1) == "X\nb\nc\nY"
+    f.step_history(true)
+    assert text(f, 1) == "a\nb\nc\nd"
+    f.merge_all()
+    assert text(f, 1) == "X\nb\nc\nY"
+}
+
+test "saving a single link replaces it atomically and keeps mode and tags" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer dir.close_quiet()
+        let path = "${dir.path()}/a"
+        std.sys.write_text(path, "a longer version")?
+        assert meld.dirdiff.run("chmod", ["750", path.clone()]) == ""
+        let mac = std.os.target() is .MacOs
+        if mac { assert meld.dirdiff.run("xattr", ["-w", "user.tag", "keep", path.clone()]) == "" }
+        let before = std.sys.Fs.stat(path)?
+        let f = started(FileDiff.open([path.clone(), ""]))
+        f.panes[0].text.lines = ["short"]
+        assert f.save(0, false) == .Done
+        let after = std.sys.Fs.stat(path)?
+        assert after.inode != before.inode && after.mode == before.mode
+        assert std.sys.Fs.read_text(path)? == "short" && std.sys.Fs.list(dir.path())?.len() == 1
+        if mac { assert meld.dirdiff.run("xattr", ["-p", "user.tag", path.clone()]) == "" }
+    }
+}
+
+test "a new output is watched and deleting it cannot silently reset the save baseline" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "original")?
+        let f = started(FileDiff.open(["", "$dir/base"]))
+        f.set_output("$dir/out")
+        assert !f.look_at_disk()
+        std.sys.write_text("$dir/out", "another writer")?
+        assert f.look_at_disk() && f.panes[1].changed
+        f.reload()
+        assert text(f, 1) == "another writer" && !f.modified()
+        let g = started(FileDiff.open(["", "$dir/base"]))
+        g.set_output("$dir/out")
+        std.sys.Fs.remove("$dir/out")?
+        g.reload()
+        assert g.panes[1].changed && g.save(1, false) == .ChangedOnDisk
+        assert !std.sys.Fs.exists("$dir/out")?
     }
 }

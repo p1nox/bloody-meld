@@ -55,7 +55,7 @@ When you aren't sure how something should work, see what [Meld](https://gitlab.g
 differently on purpose, say so in the [checklist](docs/parity.md#what-we-do-differently).
 
 Like Meld, this is under the [GPL, version 2 or later](COPYING), and so is what you contribute.
-If you port more of Meld, copy the copyright lines of the file it comes from. Its `meld/vc` folder has a licence of its own (BSD),
+If you port or copy more of Meld, copy the copyright lines of the file it comes from. Its `meld/vc` folder has a licence of its own (BSD),
 which has to be copied too.
 
 Built programs contain parts of Blood, so its licences are in `packaging/licenses/blood`, and `make install` and `make app` include

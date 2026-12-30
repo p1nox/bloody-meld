@@ -7,7 +7,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 
 - [x] Two and three panes, editing in place, undo and redo
 - [x] Push, pull, copy above or below, and delete a change; next and previous change and conflict
-- [x] Merge all changes that don't conflict
+- [x] Merge all changes that don't conflict into the original middle pane
 - [x] Overview maps, linked scrolling, changed characters marked inside a line
 - [x] Go to line, change pane, save as, save all
 - [x] Merge everything from only the left or only the right
@@ -21,7 +21,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Sync points
 - [x] Text filters, with what they ignore shown dimmed
 - [x] Search with regular expressions and whole words
-- [x] Make a pane read-only
+- [x] Make a pane read-only. A file you may not write starts that way, and saving it asks for another name
 - [x] Swap the two sides
 - [x] Copy the differences as a patch, or save them
 - [x] Open in another program, open the folder, copy the full path
@@ -71,9 +71,9 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Tabs, dark and light, text size, the same command line
 - [x] Preferences, kept between runs, and the size of the window
 - [x] Follow the system when it changes between light and dark
-- [x] Recent comparisons
+- [x] Recent comparisons keep the input paths, automatic merge mode and output path. Older entries keep their paths.
 - [x] `--newtab` opens in the window that is already there
-- [x] Open a saved `.meldcmp` comparison
+- [x] Open a saved `.meldcmp` comparison, including an automatic three-way merge
 - [x] A list of keyboard shortcuts, and About, which is also in the menu bar on a Mac
 - [x] File dialogs on Linux
 - [ ] Remember a maximised window
@@ -91,6 +91,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 
 ## What we do differently
 
+- **Merge all** uses the original middle pane as the ancestor. After editing or saving the result,
+  merge changes individually. For a fresh automatic merge, reopen the original three files.
 - **Git commits what is staged.** Meld commits the files you selected. With Git, Bloody Meld commits
   the staged files, as `git commit` does. The other version control programs commit the selected files.
 - **The commit message is part of the version control tab**, not a separate window.

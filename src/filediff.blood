@@ -32,6 +32,8 @@ pub struct Pane {
     pub text: meld.buffer.Text
     /// A hash of `target` as last seen on disk, `.None` when it isn't there.
     pub disk: Option<u64> = .None
+    /// Recent restored a separate destination whose contents haven't been shown.
+    pub confirm_output: bool = false
     pub rev: u64 = 0
     /// The `rev` that matches the file, `.None` when nothing on disk does.
     pub saved: Option<u64> = .Some(0)
@@ -42,7 +44,10 @@ pub struct Pane {
     pub scroll: f32 = 0.0
     /// Why the pane can't be edited; empty when it can.
     pub problem: str = ""
-    /// The user locked it.
+    /// A failed load is never an empty version of the file.
+    pub unavailable: bool = false
+    /// A manual lock survives a reload. Disk permissions are checked afresh.
+    pub manual_lock: bool = false
     pub read_only: bool = false
     /// A copy from an archive: saving it would change nothing.
     pub fixed: bool = false
@@ -119,8 +124,12 @@ pub struct FileDiff {
     pub hushed: bool = false
     /// The file in a Git repository that saving the middle pane may resolve: its folder and path.
     pub resolves: Option<(str, str)> = .None
-    /// Something was saved from here.
-    pub wrote: bool = false
+    /// Bytes and mode actually saved to the conflicted path. Reading the pane
+    /// again may change its disk hash but cannot authorise a different resolution.
+    resolution: Option<(u64, u16)> = .None
+    /// A saved result must never become a new common ancestor on reload.
+    result_saved: bool = false
+    automatic: bool = false
     /// Whether the sides may be swapped: not when one comes from Git.
     pub from_git: bool = false
     pub query: str = ""
@@ -140,15 +149,27 @@ pub struct FileDiff {
 
 priv fn hash(bytes: [u8]) -> u64 { std.hash.xxh64(bytes, 0) }
 
-priv fn disk_hash(path: str) -> Option<u64> needs { std.sys.Fs } {
+pub fn disk_hash(path: str) -> Option<u64> needs { std.sys.Fs } {
     if path.is_empty() { return .None }
+    let info = meld.dirdiff.follow(path) catch { _ => return .None }
+    if !(info.kind is .File) { return .None }
     (try std.sys.Fs.read(path)).ok().map { move b => hash(b) }
+}
+
+/// A missing file and a file we could not read must never compare equal.
+pub fn unchanged(path: str, disk: Option<u64>) -> bool needs { std.sys.Fs } {
+    if disk is .Some(_) { return disk_hash(path) == disk }
+    match try std.sys.Fs.lstat(path) {
+        .Err(e) => e.kind is .NotFound
+        .Ok(_) => false
+    }
 }
 
 /// Reads `path` into a pane. A file that can't be shown becomes a locked, empty pane.
 pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
     let pane = Pane { path: path.clone(), target: path.clone(), text: meld.buffer.Text.empty() }
     if path.is_empty() { return pane }
+    pane.unavailable = true
     if !readable(path) {
         pane.problem = "This isn't a regular file, so it can't be shown"
         return pane
@@ -161,8 +182,10 @@ pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
     }
     pane.disk = .Some(hash(bytes))
     pane.seen = glance(path)
+    pane.read_only = !writable(path)
     if meld.buffer.decode(bytes) is .Some(text) {
         pane.text = move text
+        pane.unavailable = false
     } else {
         pane.problem = "This looks like a binary file, so it can't be edited here"
     }
@@ -176,6 +199,75 @@ pub fn Pane.load(path: str) -> Pane needs { std.sys.Fs } {
 priv fn readable(path: str) -> bool needs { std.sys.Fs } {
     if path.starts_with("/dev/") || path.starts_with("/proc/") { return true }
     (try meld.dirdiff.follow(path)).ok().map { move s => s.kind is .File } ?? true
+}
+
+/// Whether a file may be written, or made when it isn't there. Trying is the only way to know: its mode says
+/// nothing about a disk that is read-only or a file locked in the Finder.
+priv fn writable(path: str) -> bool needs { std.sys.Fs } {
+    if path.starts_with("/dev/") || path.starts_with("/proc/") || !readable(path) || !((try std.sys.Fs.exists(path)).ok() ?? false) { return true }
+    let fd = std.sys.Fs.open(path, .WriteOnly) catch { e => return e.kind is .NotFound }
+    let _ = try std.sys.Fs.close(move fd)
+    true
+}
+
+priv fn put(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.write_at(fd, 0, bytes)?
+    std.sys.Fs.truncate(fd, bytes.len())?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Stage the replacement on the same filesystem. Check write access to the original even
+/// when replacing its directory entry would be allowed.
+priv fn overwrite(path: str, bytes: Vec<u8>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let original = std.sys.Fs.lstat(path) catch { e => return "$e" }
+    if !(original.kind is .File) { return "Only regular files can be replaced" }
+    let fd = std.sys.Fs.open(path, .WriteOnly) catch { e => return "$e" }
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let before = std.sys.Fs.stat_fd(fd) catch { e => return "$e" }
+    if before != original { return "The file changed while saving" }
+    let parent = (try std.path.parent(path)).ok() ?? "."
+    let dir = std.r#test.TempDir.new_in(parent, "bloody-meld-recovery") catch { e => return "$e" }
+    let copy = std.path.join(dir.path(), (try std.path.file_name(path)).ok() ?? "copy")
+    if before.nlink == 1 && std.sys.Fs.native_fd(fd) is .Some(_) {
+        defer dir.close_quiet()
+        // Keep permissions, ACLs and extended attributes (including Finder tags).
+        let flags = if std.os.target() is .MacOs { "-p" } else { "--preserve=mode,ownership,xattr" }
+        let problem = meld.dirdiff.run("/bin/cp", [flags, "-P", "--", path.clone(), copy.clone()])
+        if !problem.is_empty() { return problem }
+        return try {
+            if !(std.sys.Fs.lstat(copy)?.kind is .File) { return "The file changed while saving" }
+            let staged = std.sys.Fs.open(copy, .WriteOnly)?
+            try { put(staged, bytes)? } catch { e => {
+                std.sys.Fs.close_quiet(move staged)
+                return "$e"
+            } }
+            std.sys.Fs.close(move staged)?
+            if std.sys.Fs.lstat(path)? != before { return "The file changed while saving" }
+            std.sys.Fs.rename(copy, path)?
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))?
+            ""
+        } catch { e => "$e" }
+    }
+    // Hard links share an inode. Keep a durable, complete copy until that inode is synced.
+    try {
+        std.sys.Fs.write(copy, bytes.clone())?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))?
+        if std.sys.Fs.lstat(path)? != before {
+            dir.close_quiet()
+            return "The file changed while saving"
+        }
+    } catch { e => {
+        dir.close_quiet()
+        return "$e"
+    } }
+    try {
+        put(fd, bytes)?
+        dir.close_quiet()
+        ""
+    } catch { e => {
+        let _ = dir.keep()
+        "$e. The whole text is in $copy"
+    } }
 }
 
 /// Size and date, a cheap sign that a file may have changed.
@@ -201,6 +293,7 @@ pub fn Pane.read_as(mut p: Pane, wanted: meld.buffer.Encoding) -> bool needs { s
     let .Some(text) = meld.buffer.decode_as(bytes, encoding) else { return false }
     p.text = move text
     p.problem = ""
+    p.unavailable = false
     p.rev = 0
     p.ready = .None
     if p.target == p.path {
@@ -225,7 +318,12 @@ pub fn Pane.detect(mut p: Pane, encodings: str) needs { std.sys.Fs, std.sys.Env,
 pub fn Pane.locked(p: Pane) -> bool { p.read_only || p.fixed || !p.problem.is_empty() }
 
 pub fn FileDiff.lock(mut f: FileDiff, pane: u64) {
-    if f.panes[pane].fixed { f.message = "This file is in an archive, so it can't be changed" } else { f.panes[pane].read_only = !f.panes[pane].read_only }
+    if f.panes[pane].fixed {
+        f.message = "This file is in an archive, so it can't be changed"
+    } else {
+        f.panes[pane].read_only = !f.panes[pane].read_only
+        f.panes[pane].manual_lock = f.panes[pane].read_only
+    }
 }
 
 pub fn Pane.modified(p: Pane) -> bool { p.saved != .Some(p.rev) }
@@ -268,14 +366,17 @@ pub fn FileDiff.switch_to(mut f: FileDiff, pane: u64) {
 }
 
 /// Saves merges of the middle (or right) pane to `path` instead of over its own file.
-pub fn FileDiff.set_output(mut f: FileDiff, path: str) needs { std.sys.Fs } {
+pub fn FileDiff.set_output(mut f: FileDiff, path: str, from_recent: bool = false) needs { std.sys.Fs } {
     let same = f.panes[1].path == path
     f.panes[1].target = path.clone()
     f.panes[1].disk = disk_hash(path)
+    f.panes[1].confirm_output = from_recent && !same && f.panes[1].disk is .Some(_)
+    f.panes[1].read_only = !writable(path)
+    f.panes[1].seen = glance(path)
     if !same { f.panes[1].saved = .None }
 }
 
-pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { std.sys.Fs } {
+pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { std.sys.Fs, std.sys.Process } {
     let target = f.panes[pane].target.clone()
     if target.is_empty() { return .NeedsPath }
     if !f.panes[pane].problem.is_empty() {
@@ -287,30 +388,63 @@ pub fn FileDiff.save(mut f: FileDiff, pane: u64, force: bool) -> Saved needs { s
 }
 
 /// Writes ready-made bytes to a pane's file.
-pub fn FileDiff.write(mut f: FileDiff, pane: u64, bytes: Vec<u8>, force: bool) -> Saved needs { std.sys.Fs } {
+pub fn FileDiff.write(mut f: FileDiff, pane: u64, bytes: Vec<u8>, force: bool) -> Saved needs { std.sys.Fs, std.sys.Process } {
     let target = f.panes[pane].target.clone()
-    if !force && disk_hash(target) != f.panes[pane].disk { return .ChangedOnDisk }
+    // A failed automatic merge has no result. A subsequent manual edit does.
+    if pane == 1 && f.automatic && !f.result_saved && f.panes[1].rev == 0 && !f.inputs_ready() { return .Failed }
+    if !force && !writable(target) {
+        f.message = "$target is read-only, so save it under another name"
+        return .NeedsPath
+    }
+    if !force && (f.panes[pane].confirm_output || !unchanged(target, f.panes[pane].disk)) { return .ChangedOnDisk }
     let now = hash(bytes)
-    try {
-        if std.sys.Fs.exists(target)? {
-            // `write` replaces the file, so follow a symlink to keep the link itself.
-            std.sys.Fs.write(std.sys.Fs.resolve(target)?, bytes)?
+    let problem = try {
+        // Follow a symlink, to keep the link itself.
+        let real = std.sys.Fs.resolve(target)?
+        if std.sys.Fs.exists(real)? {
+            overwrite(real, bytes)
         } else {
-            std.sys.Fs.write_atomic(target, bytes)?
+            std.sys.Fs.write(real, bytes)?
+            ""
         }
-    } catch {
-        e => {
-            f.message = "Couldn't save $e"
-            return .Failed
-        }
+    } catch { e => "$e" }
+    if !problem.is_empty() {
+        f.message = "Couldn't save $problem"
+        return .Failed
     }
     f.panes[pane].disk = .Some(now)
+    f.panes[pane].confirm_output = false
     f.panes[pane].saved = .Some(f.panes[pane].rev)
     f.panes[pane].seen = glance(target)
     f.panes[pane].changed = false
-    f.wrote = true
+    // After --output or a missing side has been saved, reload and re-decode that file.
+    f.panes[pane].path = target.clone()
+    if pane == 1 && f.panes.len() == 3 { f.result_saved = true }
+    if pane == 1 && f.resolves is .Some(at) {
+        f.resolution = .None
+        // Reinterpreting the same bytes later cannot clear markers present at save time.
+        if target == std.path.join(at.0, at.1) && !has_markers(f.panes[1].text.lines) && (try std.sys.Fs.lstat(target)).ok() is .Some(info) && info.kind is .File {
+            f.resolution = .Some((now, info.mode))
+        }
+    }
     f.message = "Saved $target"
     .Done
+}
+
+/// Check again when the dialog is accepted. The working file may have changed
+/// while the user was deciding, or the user may have saved a copy elsewhere.
+pub fn FileDiff.can_resolve(f: FileDiff) -> bool needs { std.sys.Fs } {
+    let .Some(at) = f.resolves else { return false }
+    let .Some((saved, mode)) = f.resolution else { return false }
+    let p = f.panes[1]
+    if p.target != std.path.join(at.0, at.1) || p.modified() || p.disk != .Some(saved) { return false }
+    let info = std.sys.Fs.lstat(p.target) catch { _ => return false }
+    if !(info.kind is .File) || info.mode != mode || has_markers(p.text.lines) { return false }
+    let bytes = std.sys.Fs.read(p.target) catch { _ => return false }
+    if hash(bytes) != saved { return false }
+    // Read As can also precede the save. Check how the file reads on its own.
+    if meld.buffer.decode(bytes) is .Some(text) { return !has_markers(text.lines) }
+    true
 }
 
 /// Points a pane at another file. Its text is unsaved until written there.
@@ -319,7 +453,10 @@ pub fn FileDiff.save_as(mut f: FileDiff, pane: u64, path: str) needs { std.sys.F
     f.panes[pane].path = path.clone()
     f.panes[pane].label = ""
     f.panes[pane].fixed = false
+    f.panes[pane].manual_lock = false
+    f.panes[pane].read_only = !writable(path)
     f.panes[pane].disk = disk_hash(path)
+    f.panes[pane].confirm_output = false
     f.panes[pane].saved = .None
 }
 
@@ -345,12 +482,21 @@ pub fn FileDiff.forget(mut f: FileDiff, pane: u64) {
 }
 
 priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    if f.panes[i].path.is_empty() { return }
+    let old = f.panes[i]
+    // If another writer supplied a result, Reload must show those bytes before
+    // accepting them as the baseline for the next save.
+    let separate = old.target != old.path
+    let disk: Option<u64> = if separate { disk_hash(old.target) } else { .None }
+    let use_output = separate && disk is .Some(_) && (old.confirm_output || disk != old.disk)
+    if old.path.is_empty() && !use_output { return }
+    if i == 1 {
+        f.resolution = .None
+        if use_output { f.result_saved = true }
+    }
     // The lines they were on may be gone.
     f.sync.clear()
     f.loose = [.None; 3]
-    let fresh = Pane.load(f.panes[i].path)
-    let old = f.panes[i]
+    let fresh = Pane.load(if use_output { old.target } else { old.path })
     fresh.chosen = old.chosen
     if old.chosen is .Some(e) {
         let _ = fresh.read_as(e)
@@ -359,14 +505,16 @@ priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs, std.sys.
     }
     fresh.label = old.label.clone()
     fresh.scroll = old.scroll
-    fresh.read_only = old.read_only
+    fresh.manual_lock = old.manual_lock
+    fresh.read_only = old.manual_lock || !writable(old.target)
     fresh.fixed = old.fixed
     fresh.caret = meld.buffer.clamp(fresh.text.lines, old.caret)
     fresh.anchor = fresh.caret
-    if old.target != old.path {
+    if old.target != old.path && !use_output {
         fresh.target = old.target.clone()
-        fresh.disk = disk_hash(fresh.target)
-        fresh.seen = glance(fresh.target)
+        fresh.disk = old.disk
+        fresh.seen = old.seen
+        fresh.changed = disk is .None && (old.disk is .Some(_) || !unchanged(old.target, .None))
         fresh.saved = .None
     }
     f.panes[i] = move fresh
@@ -374,6 +522,12 @@ priv fn FileDiff.read_pane(mut f: FileDiff, i: u64) needs { std.sys.Fs, std.sys.
 
 /// Shows another file in a pane.
 pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.sys.Fs } {
+    if pane == 1 {
+        f.resolution = .None
+        f.resolves = .None
+        f.result_saved = false
+        f.automatic = false
+    }
     f.panes[pane] = Pane.load(path)
     f.forget(pane)
     f.sync.clear()
@@ -389,12 +543,12 @@ pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.
 pub fn FileDiff.look_at_disk(mut f: FileDiff) -> bool needs { std.sys.Fs } {
     let news = false
     for i in 0..f.panes.len() {
-        // Only files that were read or written: a name to save to later may not exist yet.
-        if f.panes[i].target.is_empty() || f.panes[i].disk is .None { continue }
+        // Watch a new output path too. Another program can create it before the first save.
+        if f.panes[i].target.is_empty() || (f.panes[i].disk is .None && f.panes[i].target == f.panes[i].path) { continue }
         let now = glance(f.panes[i].target)
         if now == f.panes[i].seen { continue }
         f.panes[i].seen = now
-        let changed = disk_hash(f.panes[i].target) != f.panes[i].disk
+        let changed = !unchanged(f.panes[i].target, f.panes[i].disk)
         if changed != f.panes[i].changed { news = true }
         f.panes[i].changed = changed
     }
@@ -612,9 +766,21 @@ priv fn moved(line: u64, at: u64, gone: u64, new: u64) -> u64 {
 }
 
 pub fn FileDiff.conflicts(f: FileDiff) -> u64 {
+    // An unavailable input has no lines against which to decide conflicts.
+    for p in f.panes { if p.unavailable { return 0 } }
     let n: u64 = 0
     for c in f.changes { if c.is_conflict() { n += 1 } }
     n
+}
+
+priv fn has_markers(lines: [str]) -> bool {
+    lines.any { l => l.starts_with("<<<<<<< ") || l.starts_with("||||||| ") || l.starts_with(">>>>>>> ") || l.starts_with("(??)") }
+}
+
+/// Replacing a side or changing the display filters can hide a conflict in
+/// the comparison without removing its markers from the result.
+pub fn FileDiff.needs_conflict_warning(f: FileDiff) -> bool {
+    f.conflicts() > 0 || (f.panes.len() == 3 && has_markers(f.panes[1].text.lines))
 }
 
 /// The change the caret is in.
@@ -623,6 +789,8 @@ pub fn FileDiff.current(f: FileDiff) -> Option<u64> {
     for i in 0..f.changes.len() {
         if f.changes[i].range(f.focus) is .Some(r) {
             if line >= r.0 && (line < r.1 || line == r.0) { return .Some(i) }
+            let p = f.panes[f.focus]
+            if r.0 == p.text.lines.len() && line + 1 == r.0 && p.caret.col == p.text.lines[line].len() { return .Some(i) }
         }
     }
     .None
@@ -649,7 +817,8 @@ pub fn FileDiff.go_to(mut f: FileDiff, change: u64) {
 
 pub fn FileDiff.go_to_line(mut f: FileDiff, line: u64) {
     let p = f.focus
-    f.place(p, meld.buffer.Pos { line, col: 0 }, false)
+    let col = if line >= f.panes[p].text.lines.len() { f.panes[p].text.lines[f.panes[p].text.lines.len() - 1].len() } else { 0 }
+    f.place(p, meld.buffer.Pos { line, col }, false)
     let y = f.y_of(p, f.panes[p].caret.line)
     f.scroll_to(p, y - f.page / 3.0)
 }
@@ -724,23 +893,29 @@ priv fn FileDiff.edit(mut f: FileDiff, pane: u64, at: u64, count: u64, move with
     })
 }
 
+/// Skip locked panes without consuming their history. Each group affects one pane.
+priv fn FileDiff.history_end(f: FileDiff, back: bool) -> u64 {
+    let from = if back { f.undo.view_of() } else { f.redo.view_of() }
+    let end = from.len
+    while end > 0 && f.panes[from[end - 1].pane].locked() { end -= 1 }
+    end
+}
+
 /// Undoes (or redoes) the last group of edits.
 pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
     let from = if back { f.undo.view_of() } else { f.redo.view_of() }
-    if from.len > 0 {
-        // A group of edits is always to one pane.
-        let pane = from[from.len - 1].pane
-        if f.refuses(pane) { return }
+    let end = f.history_end(back)
+    if end == 0 {
+        if from.len > 0 { let _ = f.refuses(from[from.len - 1].pane) }
+        return
     }
-    let group: Option<u64> = .None
-    loop {
-        let popped = if back { (try f.undo.pop()).ok() } else { (try f.redo.pop()).ok() }
+    let group = from[end - 1].group
+    while end > 0 {
+        let history = if back { f.undo.view_of() } else { f.redo.view_of() }
+        if history[end - 1].group != group { break }
+        end -= 1
+        let popped = if back { (try f.undo.remove(end)).ok() } else { (try f.redo.remove(end)).ok() }
         let .Some(e) = popped else { break }
-        if group is .Some(g) && e.group != g {
-            if back { f.undo.push(move e) } else { f.redo.push(move e) }
-            break
-        }
-        group = .Some(e.group)
         if back {
             let _ = f.splice(e.pane, e.at, e.new.len(), e.old)
             f.panes[e.pane].rev = e.rev_before
@@ -755,14 +930,13 @@ pub fn FileDiff.step_history(mut f: FileDiff, back: bool) {
         f.focus = e.pane
         if back { f.redo.push(move e) } else { f.undo.push(move e) }
     }
-    if group is .None { return }
     f.compare()
     f.reveal()
 }
 
-pub fn FileDiff.can_undo(f: FileDiff) -> bool { !f.undo.is_empty() }
+pub fn FileDiff.can_undo(f: FileDiff) -> bool { f.history_end(true) > 0 }
 
-pub fn FileDiff.can_redo(f: FileDiff) -> bool { !f.redo.is_empty() }
+pub fn FileDiff.can_redo(f: FileDiff) -> bool { f.history_end(false) > 0 }
 
 pub fn FileDiff.selection(f: FileDiff, pane: u64) -> (meld.buffer.Pos, meld.buffer.Pos) {
     let p = f.panes[pane]
@@ -1017,6 +1191,10 @@ pub fn FileDiff.reveal(mut f: FileDiff) {
 
 /// Applies a change from pane `from` to pane `to`, its neighbour.
 pub fn FileDiff.push(mut f: FileDiff, change: u64, from: u64, to: u64, how: How) {
+    if !(how is .Delete) && f.panes[from].unavailable {
+        f.message = f.panes[from].problem.clone()
+        return
+    }
     let .Some(c) = f.changes[change].between(from, to) else { return }
     let group = f.new_group()
     let none: Vec<str> = []
@@ -1049,14 +1227,59 @@ priv fn FileDiff.set_all(mut f: FileDiff, pane: u64, move lines: Vec<str>) {
     f.scroll_to(pane, f.panes[pane].scroll)
 }
 
-/// Brings every non-conflicting change from both sides into the middle pane.
-pub fn FileDiff.merge_all(mut f: FileDiff) {
+priv fn FileDiff.inputs_ready(mut f: FileDiff) -> bool {
+    for p in f.panes {
+        if p.unavailable {
+            f.message = "Cannot merge: ${p.problem}"
+            return false
+        }
+    }
+    true
+}
+
+/// Start an automatic merge even with a read-only ancestor. In that case saving
+/// still asks for a writable destination.
+pub fn FileDiff.auto_merge(mut f: FileDiff) {
     if f.panes.len() != 3 { return }
-    f.set_all(1, meld.chunks.merge_all(f.changes, f.panes[0].text.lines, f.panes[1].text.lines, f.panes[2].text.lines))
+    f.automatic = true
+    if !f.inputs_ready() {
+        // --output has no result to save yet.
+        if f.panes[1].rev == 0 { f.panes[1].saved = .Some(0) }
+        return
+    }
+    f.panes[1].read_only = false
+    f.merge_all()
+    f.start()
+}
+
+/// Only the initial middle revision is the common ancestor. A repeat on the
+/// result would undo one-sided changes and discard manual resolutions.
+pub fn FileDiff.merge_all(mut f: FileDiff) {
+    if f.panes.len() != 3 || !f.inputs_ready() { return }
+    if f.from_git || f.result_saved || f.panes[1].rev != 0 {
+        f.message = "The middle pane is already a result. Merge individual changes instead."
+        return
+    }
+    // Meld's automatic pass runs before blank lines are hidden for display.
+    // Recompute the full changes, including any final newline, then restore the view.
+    let blanks = f.automatic && f.options.ignore_blank
+    if blanks {
+        f.options.ignore_blank = false
+        f.compare()
+    }
+    f.set_all(1, meld.chunks.merge_all(f.changes, f.panes[0].text.lines, f.panes[1].text.lines, f.panes[2].text.lines, f.automatic))
+    if blanks {
+        f.options.ignore_blank = true
+        f.compare()
+    }
 }
 
 /// Brings every non-conflicting change from one neighbour into a pane.
 pub fn FileDiff.pull_all(mut f: FileDiff, from: u64, to: u64) {
+    if f.panes[from].unavailable {
+        f.message = f.panes[from].problem.clone()
+        return
+    }
     f.set_all(to, meld.chunks.pull_all(f.changes, from, to, f.panes[from].text.lines, f.panes[to].text.lines))
 }
 

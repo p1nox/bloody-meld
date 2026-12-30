@@ -1,3 +1,23 @@
+// Copyright (C) 2002-2009 Stephen Kennedy <stevek@gnome.org>
+// Copyright (C) 2010-2013 Kai Willadsen <kai.willadsen@gmail.com>
+// Copyright (C) 2026 Raul Pino
+//
+// The filters to start with are copied from Meld's `org.gnome.Meld.gschema.xml`. It names no authors, so
+// these are the ones of its `preferences.py`. Raul Pino rewrote them in Blood in December 2026.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 2 of the License, or (at
+// your option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but
+// WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+// General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 /// Everything the user can choose, kept in a file between runs.
 namespace meld.prefs
 
@@ -220,17 +240,31 @@ pub fn Prefs.save(p: Prefs) -> str needs { std.sys.Env, std.sys.Fs } {
 
 const RECENT: u64 = 12
 
-/// Earlier comparisons, latest first.
-pub fn recent() -> Vec<Vec<str>> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = folder() else { return [] }
-    let text = std.sys.Fs.read_text("$dir/recent.json") catch { _ => return [] }
-    std.json.decode<Vec<Vec<str>>>(text) ?? []
+@derive(Eq, Show, std.Json)
+pub struct Recent {
+    pub paths: Vec<str>
+    pub merge: bool = false
+    pub output: str = ""
 }
 
-pub fn remember(paths: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+priv fn read_recent(text: str) -> Vec<Recent> {
+    if (try std.json.decode<Vec<Recent>>(text)).ok() is .Some(items) { return items }
+    // Older releases stored only arrays of paths.
+    let old = std.json.decode<Vec<Vec<str>>>(text) ?? []
+    [Recent { paths: paths.clone() } for paths in old]
+}
+
+/// Earlier comparisons, latest first.
+pub fn recent() -> Vec<Recent> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return [] }
+    let text = std.sys.Fs.read_text("$dir/recent.json") catch { _ => return [] }
+    read_recent(text)
+}
+
+pub fn remember(item: Recent) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
-    let all: Vec<Vec<str>> = [paths.clone()]
-    for r in recent() { if r != paths && all.len() < RECENT { all.push(r.clone()) } }
+    let all: Vec<Recent> = [item.clone()]
+    for r in recent() { if r != item && all.len() < RECENT { all.push(r.clone()) } }
     keep(dir, "recent.json", std.json.encode(all))
 }
 
@@ -255,11 +289,13 @@ pub fn remember_message(text: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// The paths in one of Meld's saved comparisons, a `.meldcmp` file.
-pub fn read_meldcmp(text: str) -> Vec<str> {
+pub fn read_meldcmp(text: str) -> (Vec<str>, bool) {
+    let merge = false
     let out: Vec<str> = []
     for line in text.lines() {
         // Meld writes spaces around the sign.
         let .Some(at) = (try line.find("=")).ok() else { continue }
+        if line[0..at].trim() == "type" { merge = line[at + 1..line.len()].trim() == "Merge" }
         if line[0..at].trim() != "uris" { continue }
         let uris = line[at + 1..line.len()].trim().clone()
         for uri in uris.split(";") {
@@ -268,7 +304,7 @@ pub fn read_meldcmp(text: str) -> Vec<str> {
             out.push(if u.starts_with("file://") { unescape(u[7..u.len()].clone()) } else { move u })
         }
     }
-    out
+    (move out, merge)
 }
 
 priv fn hex(c: u8) -> Option<u8> {
@@ -306,6 +342,13 @@ test "settings survive a round trip, and older files keep their defaults" {
 }
 
 test "Meld's saved comparisons" {
-    assert read_meldcmp("[Comparison]\ntype=File\nuris=file:///tmp/a%20b;file:///tmp/c%3B;\n") == ["/tmp/a b", "/tmp/c;"]
-    assert read_meldcmp("nothing").is_empty()
+    assert read_meldcmp("[Comparison]\ntype=File\nuris=file:///tmp/a%20b;file:///tmp/c%3B;\n") == (["/tmp/a b", "/tmp/c;"], false)
+    assert read_meldcmp("nothing").0.is_empty()
+}
+
+test "recent comparisons preserve merge options and accept old path lists" {
+    let old = read_recent("[[\"/a\",\"/b\",\"/c\"]]")
+    assert old == [Recent { paths: ["/a", "/b", "/c"] }]
+    let both: Vec<Recent> = [Recent { paths: old[0].paths.clone(), merge: true, output: "/out" }, old[0].clone()]
+    assert read_recent(std.json.encode(both)) == both
 }

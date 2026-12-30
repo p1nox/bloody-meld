@@ -129,6 +129,12 @@ priv fn must(program: str, dir: str, args: [str]) -> Vec<u8> needs { std.sys.Pro
 
 pub fn git(dir: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { Failed } { must("git", dir, args)? }
 
+/// Git terminates a path with one newline. Any preceding whitespace is part of the name.
+pub fn git_root(dir: str) -> str needs { std.sys.Process } fails { Failed } {
+    let path = std.text.from_utf8_lossy(git(dir, ["rev-parse", "--show-toplevel"])?)
+    if path.ends_with("\n") { path[0..path.len() - 1].clone() } else { path.clone() }
+}
+
 priv fn bytes_of(s: str) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.with_capacity(s.len())
     b.push_str(s)
@@ -161,7 +167,7 @@ priv fn detect(dir: str) -> (System, str) needs { std.sys.Fs } {
 /// Opens the working copy that holds the folder `path`, showing only what is in that folder.
 pub fn Vc.open(path: str, show: meld.prefs.Git) -> Vc needs { std.sys.Fs, std.sys.Process } fails { Failed } {
     let (system, top) = detect(path)
-    if system is .Git { top = std.text.from_utf8_lossy(git(path, ["rev-parse", "--show-toplevel"])?).trim_end().clone() }
+    if system is .Git { top = git_root(path)? }
     let sub = if path.starts_with("$top/") { path[top.len() + 1..path.len()].clone() } else { "" }
     let vc = Vc { system, root: move top, sub: move sub, show }
     vc.refresh()
@@ -535,12 +541,16 @@ pub fn Vc.chosen(vc: Vc) -> Vec<u64> {
 priv fn Vc.old_pane(vc: Vc, args: [str], label: str) -> meld.filediff.Pane needs { std.sys.Process } {
     let pane = meld.filediff.Pane { label: label.clone(), problem: "This side comes from ${vc.system.name()}, so it can't be edited", text: meld.buffer.Text.empty() }
     let bytes = must(vc.system.program(), vc.root, args) catch { Failed { why } => {
+        pane.unavailable = true
         pane.problem = why
         return pane
     } }
     match meld.buffer.decode(bytes) {
         .Some(t) => pane.text = move t
-        .None => pane.problem = "${vc.system.name()} has a binary file here"
+        .None => {
+            pane.unavailable = true
+            pane.problem = "${vc.system.name()} has a binary file here"
+        }
     }
     pane
 }
@@ -589,6 +599,8 @@ pub fn Vc.sides(vc: Vc, path: str) -> Option<(meld.filediff.Pane, meld.filediff.
             b.label = other
             a.read_only = true
             b.read_only = true
+            a.manual_lock = true
+            b.manual_lock = true
             .Some((move a, move b))
         }
         _ => .None
@@ -784,6 +796,14 @@ pub fn Vc.trash(mut vc: Vc, items: [u64]) needs { std.sys.Fs, std.sys.Process } 
     vc.refresh()
 }
 
+/// Read the index immediately before a subfolder commit. A rename across the
+/// folder boundary counts even if only its old path was outside.
+pub fn Vc.staged_outside(vc: Vc) -> Vec<str> needs { std.sys.Process } fails { Failed } {
+    if !(vc.system is .Git) || vc.sub.is_empty() { return [] }
+    let names = git(vc.root, ["diff", "--cached", "--name-only", "--no-renames", "-z", "--"])?
+    [p.clone() for p in std.text.from_utf8_lossy(names).split("\0") if !p.is_empty() && p != vc.sub && !p.starts_with("${vc.sub}/")]
+}
+
 /// Commits what is staged in Git, and the selected files elsewhere. Returns whether it worked.
 // shortcut: the window waits for hooks to finish, run this the way pull and push do if that gets in the way
 pub fn Vc.commit(mut vc: Vc, text: str) -> bool needs { std.sys.Fs, std.sys.Process } {
@@ -793,17 +813,9 @@ pub fn Vc.commit(mut vc: Vc, text: str) -> bool needs { std.sys.Fs, std.sys.Proc
     }
     let args: Vec<str> = match vc.system { .Git => ["commit", "-q", "-m"], .Darcs => ["record", "-a", "-m"], _ => ["commit", "-m"] }
     args.push(text.clone())
-    if vc.system is .Git {
-        let staged = false
-        for it in vc.items { if it.staged { staged = true } }
-        // A merge can be committed without any change of its own.
-        if !staged && !((try std.sys.Fs.exists(vc.git_file("MERGE_HEAD"))).ok() ?? false) {
-            vc.message = "Nothing is staged"
-            return false
-        }
-    } else if vc.merging() {
-        // These programs only take a merge as a whole, without file names.
-    } else {
+    // Git decides from its live index, including a merge with no staged differences.
+    // Other systems take a merge as a whole, and otherwise the selected paths.
+    if !(vc.system is .Git) && !vc.merging() {
         args.push("--")
         let some = false
         for i in vc.chosen() {

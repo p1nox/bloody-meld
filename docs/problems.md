@@ -36,8 +36,20 @@ can point the wrong way.
 **`git difftool` or `git mergetool` goes on before you are done.** Take `--newtab` out of its command. With it, the
 files go to a window that is already open, and the command doesn't wait.
 
-**`git mergetool` asks “Was the merge successful?”.** The result wasn't saved. Save it with Ctrl+S (⌘S) before
-closing the window.
+**`git mergetool` asks “Was the merge successful?”.** Check the output file before answering. Save the
+middle pane with Ctrl+S (⌘S) before closing the window.
+
+**The file looks finished but Git still lists it as unmerged.** After you remove the last marker,
+`bloody-meld conflicts --json` lists the path in `pending`. Review it, then use `git add -- path` to keep
+it or `git rm -- path` to accept a deletion.
+
+**The report still shows markers after you removed them.** Once a file is staged, both reports check
+the staged copy. Use `git diff -- path` to see your unstaged edits and `git diff --cached -- path` to see
+what Git would commit. Stage the corrected file and run `bloody-meld check` again.
+
+**The window says the saved merge changed.** Another program may have edited the file or changed its
+permissions. Check the contents and executable bit before staging it. “Read again as…” changes how you
+view the file. It cannot approve a different version for staging or clear markers in the saved file.
 
 **“This needs Git 2.40 or newer”.** `bloody-meld conflicts` and `bloody-meld check` do. The window works with
 older versions.
@@ -46,6 +58,33 @@ older versions.
 Git's credential helper, or run the command in a terminal.
 
 ## In the window
+
+**A pane is read-only from the start, or saving asks for another name.** You may not write that file. Save it under another
+name, or change its permissions (`chmod u+w file`) and reload it. A lock you set yourself stays on after reloading.
+
+**“Couldn't save …” even though the file is writable.** Saving needs space and permission to create a copy in
+the same folder. For a file with one name, Bloody Meld writes and syncs the copy before replacing the original.
+
+**A file has several hard links.** Saving updates the shared file in place so all its names still work. A crash
+can interrupt that write. Look for the complete new text in a folder whose name starts with
+`bloody-meld-recovery` beside the file. If the write fails, the error message gives the path to the copy.
+
+**“Replace the previous result?”** Reopening a recent merge starts from the original inputs.
+To inspect the previous result, cancel and choose Reload. To keep both versions, cancel and save
+the new merge under a different name.
+
+**The output file changed before the first save.** With `--output`, Reload shows the new contents
+when another program creates or changes the result. Reload discards unsaved edits, so use Save As
+first if you want to keep them. If the destination changes again while you decide whether to overwrite
+it, Bloody Meld asks again.
+
+**An automatic merge failed to read one of the files.** Check that all three inputs are readable text
+files. Bloody Meld leaves the middle pane alone. You can save manual edits to that pane, including
+under a fresh name with Save As.
+
+**The merge has lines starting with `(??)`.** Automatic merging marks places where the two sides disagree.
+Resolve those lines before saving. After saving to `--output`, Reload reads that result. To merge again from
+the original ancestor, reopen the three input files.
 
 **“There is no font called …” in Preferences.** Use the name of the family, as other programs show it. Only fonts where
 every letter is as wide as the others work.

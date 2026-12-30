@@ -5,13 +5,14 @@ namespace meld.agents
 pub const GUIDE: str = """
 # Resolving Git conflicts with Bloody Meld
 
-Works during a merge, rebase, cherry-pick or revert. Needs Git 2.40 or newer. None of these commands
-changes a file or opens a window.
+Works during a merge, rebase, cherry-pick or revert. Needs Git 2.40 or newer. The reporting commands
+leave the working tree and index alone.
 
 ## Steps
 
-1. Run `bloody-meld conflicts --json`. It lists every conflict that is still open, with the text of both
-   sides, the version they started from, and the commits that explain why each side changed it.
+1. Run `bloody-meld conflicts --json` and `git status --short`. The report explains the changes on both
+   sides. For unmerged paths it reads the working file. Once a path is staged it checks that copy,
+   even if the working file has changed again.
 2. For each conflict, work out from the commit messages what each side wanted. Edit the file so that it
    does both, and take the markers out. If the two can't both be true, or the messages don't settle it,
    ask the user instead of guessing.
@@ -30,12 +31,13 @@ With a branch, it shows what would conflict if that were merged now. Without --j
 - `operation`: merge, rebase, cherry-pick or revert. In a rebase, `ours` is the branch you rebase onto and
   `theirs` is your own commit.
 - `root`: the folder that all paths start from.
-- `resolved`: how many conflicts are done already.
+- `resolved` counts conflicts already dealt with, including text conflicts whose markers you removed.
+- `pending` lists paths where the text conflicts are resolved but Git still needs `git add` or `git rm`.
+  Review these paths even when `conflicts` is empty.
 - `conflicts`: for each one
   - `id`: the file and a number. It stays the same while you resolve the others.
-  - `kind`: both edited, both added, deleted by us, deleted by them, or renamed.
-  - `lines`: the first and last line in the file now, with the markers. Not there when the conflict is
-    about the whole file.
+  - `kind` describes the conflict. For `markers`, look for leftover Git markers or lines beginning with `(??)`.
+  - `lines` gives the first and last marker lines in the copy being checked, when available.
   - `base`: the text both sides started from.
   - `ours` and `theirs`: the `text`, and the `commits` that changed it. No text means that it was deleted
     or is a binary file: choose one with `git checkout --ours <file>` or `--theirs <file>`. Of a whole
@@ -45,15 +47,18 @@ With a branch, it shows what would conflict if that were merged now. Without --j
 
 ## bloody-meld check [--json]
 
-Looks at the merge you are in, or at the last commit if that is a merge.
+Checks the staged result during a merge and the working files for conflicts still open in Git.
+After the merge, it checks the last commit if that is a merge. Review `git diff --cached` before
+committing, including any blank lines, line endings, final newlines or file modes flagged as `outside`.
 
-- Exit code 0: every change of both sides is there, and nothing else.
+- Exit code 0: no problems detected. Run the project's tests too.
 - Exit code 1: there are things to look at.
   - `markers`: conflict markers are left.
   - `unmerged`: Git still has the file in conflict.
   - `lost`: a change of one side is gone.
   - `new`: lines that come from neither side.
-  - `outside`: something changed that wasn't in conflict.
+  - `outside`: something changed outside a conflict, including a file mode.
+  - `unstaged`: the working file differs from the staged result. Review it with `git diff`.
 - Exit code 2: it couldn't check, and says why.
 
 `missing` has the lines that aren't there, and `text` the ones that are.

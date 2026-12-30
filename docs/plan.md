@@ -22,7 +22,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 142 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 184 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -88,19 +88,16 @@ with that name.
 }
 ```
 
-Without `--json` it prints the same for people. With a branch name, it shows the conflicts a merge
+When the last marker is removed, the path moves to `pending` until staged. The `resolved` count
+tracks the original conflicts throughout. Without `--json` it prints a summary. With a branch name, it shows the conflicts a merge
 *would* have, without touching any file (`git merge-tree`).
 
-**2b. `bloody-meld check`: is this resolution safe?** Done. It compares the resolved files with both sides and
-reports:
+**2b. `bloody-meld check`: is this resolution safe?** Done. It compares the resolved files with both sides.
+It reports conflict markers, missing changes, new lines, edits outside conflicts and file mode changes.
+During a merge it also flags tracked files that differ from the staged result.
 
-- conflict markers left behind;
-- a change from either side that is gone from the result;
-- lines that came from neither side, so someone looks at them;
-- changes outside the conflicts.
-
-It exits with 0 when clean and 1 when there is something to look at. It can't prove that the code works, so
-its output should say to run the project's tests.
+It exits with 0 when it finds no issues, 1 when something needs review and 2 when it can't check.
+It reminds you to run the project's tests.
 
 It ran on all 151 merges in Meld's own history. It had nothing to say about the ones Git did by itself, and
 found something to look at in 13 of the 16 with conflicts. In 500 random merges it named every line that
@@ -194,8 +191,24 @@ Done:
   clipboard, files that change on disk, the system's dark setting, the dialog for files, resolving, committing and
   pushing with Git, and `git mergetool`.
 
-Not covered: the real window on a Mac, where only drawing without a window is tested, Wayland, most of the menus, and
-files or archives that are damaged on purpose.
+Regression tests added after the 30 December review cover the following cases.
+
+- Reloading an output created, changed or deleted before the first save.
+- Changes while confirming an overwrite or exporting a patch.
+- Changes to the contents or executable bit of a saved Git resolution, including reading it again
+  with a different encoding.
+- Saving manual edits after an automatic merge cannot read an input, and warning about
+  unresolved markers even after replacing a side with a binary file.
+- Preserving the final newline in automatic merges and flagging changes to blank lines, line
+  endings, byte-order marks and the final newline in staged files.
+- Reading the current Git index for commits and conflict reports.
+- Tracking partial markers alongside complete Git conflicts and keeping conflict IDs and counts
+  consistent while a file awaits staging.
+- Reopening an automatic merge with its output path, confirming before replacing a previous
+  result and reading older comparison histories.
+
+The real window on a Mac, Wayland, most menus and deliberately damaged files and archives also need
+coverage. The macOS tests currently draw without opening a window.
 
 ## 4. Documentation
 

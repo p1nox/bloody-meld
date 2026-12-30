@@ -147,10 +147,9 @@ pub fn parse(argv: [str]) -> Args fails { Usage } {
                 out.tabs.push(move files)
             }
             // The window library reads these itself, to draw to a file for tests.
-            // shortcut: never exits if a file starts out modified (--auto-merge, --output), as nobody
-            // answers "Save changes?"; skip the question here if scripts ever need to render those.
             "--headless-render" | "--frames" => {
-                out.render = true
+                if value is .Some(_) || i == argv.len || argv[i].is_empty() { fail Usage { why: "$name needs a separate value" } }
+                if name == "--headless-render" { out.render = true }
                 i += 1
             }
             _ => fail Usage { why: "no such option: $name" }
@@ -175,6 +174,9 @@ test "arguments follow Meld's" {
     assert parse(["--output=o=1", "a", "b"])?.output == "o=1"
     assert parse(["-ofile", "--", "-a", "-b"])?.tabs == [["-a", "-b"]]
     assert parse([])?.tabs.is_empty()
+    assert parse(["--headless-render", "picture.png", "--frames", "3"])?.render
+    assert !parse(["--frames", "3"])?.render
+    assert why(["--headless-render"]).starts_with("--headless-render needs")
     assert why(["1", "2", "3", "4"]) == "too many arguments (wanted 0-3, got 4)"
     assert why(["--auto-merge", "a", "b"]) == "can't auto-merge less than 3 files"
     let short = parse(["-an", "x", "--comparison-file", "y.meldcmp"])?

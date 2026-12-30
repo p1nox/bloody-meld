@@ -20,3 +20,237 @@ test "used as a merge tool: merges what it can, keeps the conflict, saves to the
         assert std.sys.Fs.read_text("$dir/base")? == "1\n2\n3\n4\n5\n6\n7\n"
     }
 }
+
+test "a merge that is asked for also starts when the middle file is read-only" {
+    provide { std.sys.Host } {
+        let made = std.r#test.TempDir.with_prefix("bloody-meld-test")?
+        defer made.close_quiet()
+        let dir = made.path().clone()
+        std.sys.write_text("$dir/base", "1\n2\n3\n4\n5\n")?
+        std.sys.write_text("$dir/ours", "1\nX\n3\n4\n5\n")?
+        std.sys.write_text("$dir/theirs", "1\n2\n3\n4\nY\n")?
+        assert meld.dirdiff.run("chmod", ["444", "$dir/base"]) == ""
+        for out in ["", "$dir/merged"] {
+            let argv: Vec<str> = ["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs"]
+            if !out.is_empty() { argv.push("--output=$out") }
+            let a = start(meld.cli.parse(argv)?, meld.prefs.Prefs {}, false)
+            assert std.text.join(a.tabs[a.cur].file.panes[1].text.lines, "\n") == "1\nX\n3\n4\nY\n"
+        }
+    }
+}
+
+test "reload after saving a merge" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "base\n")?
+        std.sys.write_text("$dir/ours", "ours\n")?
+        std.sys.write_text("$dir/theirs", "theirs\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/merged"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        let f = a.tabs[0].file.clone()
+        f.push(0, 0, 1, .Replace)
+        assert f.save(1, false) == .Done && std.sys.Fs.read_text("$dir/merged")? == "ours\n"
+        f.reload()
+        assert !f.modified() && f.panes[1].text.lines == ["ours", ""]
+        f.merge_all()
+        assert f.panes[1].text.lines == ["ours", ""]
+    }
+}
+
+test "automatic merge marks unresolved lines and asks before saving" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "base\n")?
+        std.sys.write_text("$dir/ours", "ours\n")?
+        std.sys.write_text("$dir/theirs", "theirs\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/merged"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        assert a.tabs[0].file.conflicts() == 1 && !a.save(1, false)
+        assert !std.sys.Fs.exists("$dir/merged")?
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        a.on(.Submit, mut cmds)
+        assert std.sys.Fs.read_text("$dir/merged")? == "(??)base\n"
+    }
+}
+
+test "a binary side cannot delete text in an automatic merge" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "base\n")?
+        std.sys.Fs.write("$dir/ours", [0u8, 1u8])?
+        std.sys.write_text("$dir/theirs", "base\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/merged"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        assert !a.tabs[0].file.panes[0].problem.is_empty() && !a.tabs[0].file.modified()
+        assert a.tabs[0].file.panes[1].text.lines == ["base", ""] && !a.save(1, false)
+        assert !std.sys.Fs.exists("$dir/merged")?
+    }
+}
+
+test "a trailing space belongs to the file name" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "wrong")?
+        std.sys.write_text("$dir/a ", "right")?
+        std.sys.write_text("$dir/b", "other")?
+        let a = start(meld.cli.parse(["$dir/a ", "$dir/b"])?, meld.prefs.Prefs {}, false)
+        assert a.tabs[0].file.panes[0].text.lines[0] == "right"
+        a.tabs[0].file.insert("change ")
+        assert a.save(0, false)
+        assert std.sys.Fs.read_text("$dir/a")? == "wrong" && std.sys.Fs.read_text("$dir/a ")? == "change right"
+    }
+}
+
+test "merge comparison file" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "X\nb\nc\n")?
+        std.sys.write_text("$dir/b", "a\nb\nc\n")?
+        std.sys.write_text("$dir/c", "a\nb\nY\n")?
+        std.sys.write_text("$dir/cmp.meldcmp", "[Comparison]\ntype = Merge\nuris = file://$dir/a;file://$dir/b;file://$dir/c\n")?
+        let a = start(meld.cli.parse(["$dir/cmp.meldcmp"])?, meld.prefs.Prefs {}, false)
+        assert a.tabs[0].file.panes[1].text.lines == ["X", "b", "Y", ""]
+        let m = start(meld.cli.parse(["--auto-merge", "$dir/a", "$dir/b", "$dir/c"])?, meld.prefs.Prefs {}, false)
+        assert m.tabs[0].file.panes[1].text.lines == ["X", "b", "Y", ""]
+    }
+}
+
+test "reloading an externally updated output before saving shows the actual result" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "a\nb\nc\n")?
+        std.sys.write_text("$dir/ours", "A\nb\nc\n")?
+        std.sys.write_text("$dir/theirs", "a\nb\nC\n")?
+        std.sys.write_text("$dir/result", "previous\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/result"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        assert a.tabs[0].file.panes[1].text.lines == ["A", "b", "C", ""]
+        std.sys.write_text("$dir/result", "external edits\n")?
+        assert a.tabs[0].file.look_at_disk()
+        assert a.banner() is .Some(b) && b.0.contains("result") && b.1 == "Reload"
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        a.on(.Do(.Refresh), mut cmds)
+        a.on(.Submit, mut cmds)
+        assert a.tabs[0].file.panes[1].text.lines == ["external edits", ""] && !a.tabs[0].file.modified()
+        a.tabs[0].file.merge_all()
+        assert !a.tabs[0].file.modified()
+        assert std.sys.Fs.read_text("$dir/result")? == "external edits\n"
+    }
+}
+
+test "manual edits can be saved separately after an input fails to load" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "base\n")?
+        std.sys.Fs.write("$dir/ours", [0u8, 1u8])?
+        std.sys.write_text("$dir/theirs", "base\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/result"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        a.tabs[0].file.insert("manual")
+        assert a.tabs[0].file.modified()
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        a.on(.Do(.SaveAs), mut cmds)
+        a.on(.Edit { field: .Input, text: "$dir/copy" }, mut cmds)
+        a.on(.Submit, mut cmds)
+        assert a.modal is .None
+        assert std.sys.Fs.read_text("$dir/copy")?.contains("manual")
+        assert !a.tabs[0].file.modified() && !std.sys.Fs.exists("$dir/result")?
+    }
+}
+
+test "an automatic merge preserves a final newline hidden in the view" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "a\nb\nc")?
+        std.sys.write_text("$dir/ours", "A\nb\nc")?
+        std.sys.write_text("$dir/theirs", "a\nb\nc\n")?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/result"])?
+        let a = start(args, meld.prefs.Prefs { ignore_blank: true }, false)
+        assert a.save(1, false)
+        assert std.sys.Fs.read_text("$dir/result")? == "A\nb\nc\n" && a.tabs[0].file.options.ignore_blank
+    }
+}
+
+test "Recent repeats an automatic merge with its destination and keeps the base intact" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        std.sys.write_text("/a", "X\nb\nc\n")?
+        std.sys.write_text("/b", "a\nb\nc\n")?
+        std.sys.write_text("/c", "a\nb\nY\n")?
+        std.sys.write_text("/cmp.meldcmp", "[Comparison]\ntype = Merge\nuris = file:///a;file:///b;file:///c\n")?
+        let a = start(meld.cli.parse(["/cmp.meldcmp"])?, meld.prefs.Prefs {}, true)
+        assert meld.prefs.recent()[0].merge
+        a.begin(meld.cli.parse(["--auto-merge", "/a", "/b", "/c", "-o", "/out"])?)
+        a.recent = meld.prefs.recent()
+        assert a.recent.len() == 2 && a.recent[0].output == "/out"
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        for ix in [1u64, 0] {
+            a.on(.Do(.Recent { ix }), mut cmds)
+            assert a.tabs[a.cur].file.panes[1].text.lines == ["X", "b", "Y", ""]
+        }
+        assert a.save(1, false) && std.sys.Fs.read_text("/out")? == "X\nb\nY\n"
+        assert std.sys.Fs.read_text("/b")? == "a\nb\nc\n"
+    }
+}
+
+test "Save All asks before replacing a previous result reopened from Recent" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "X\nb\nc\n")?
+        std.sys.write_text("$dir/b", "a\nb\nc\n")?
+        std.sys.write_text("$dir/c", "a\nb\nY\n")?
+        std.sys.write_text("$dir/out", "manual resolution\n")?
+        let a = start(meld.cli.parse([])?, meld.prefs.Prefs {}, false)
+        a.recent = [meld.prefs.Recent { paths: ["$dir/a", "$dir/b", "$dir/c"], merge: true, output: "$dir/out" }]
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        a.on(.Do(.Recent { ix: 0 }), mut cmds)
+        assert !a.save_tab()
+        assert a.modal is .Confirm { act: .SaveOver { pane: 1, disk: _ }, title: _, body: _, yes: _, other: _ }
+        a.on(.Cancel, mut cmds)
+        assert std.sys.Fs.read_text("$dir/out")? == "manual resolution\n"
+        a.on(.Do(.Refresh), mut cmds)
+        a.on(.Submit, mut cmds)
+        assert a.tabs[a.cur].file.panes[1].text.lines == ["manual resolution", ""]
+        assert !a.tabs[a.cur].file.modified()
+        a.on(.Do(.Recent { ix: 0 }), mut cmds)
+        assert !a.save(1, false)
+        std.sys.write_text("$dir/out", "edited again\n")?
+        a.on(.Submit, mut cmds)
+        assert std.sys.Fs.read_text("$dir/out")? == "edited again\n"
+        a.on(.Submit, mut cmds)
+        assert std.sys.Fs.read_text("$dir/out")? == "X\nb\nY\n"
+        assert a.save(1, false)
+    }
+}
+
+test "replacing a side with binary data cannot hide automatic markers when saving" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/base", "base\n")?
+        std.sys.write_text("$dir/ours", "ours\n")?
+        std.sys.write_text("$dir/theirs", "theirs\n")?
+        std.sys.Fs.write("$dir/bin", [0u8, 1u8])?
+        let args = meld.cli.parse(["--auto-merge", "$dir/ours", "$dir/base", "$dir/theirs", "-o", "$dir/out"])?
+        let a = start(args, meld.prefs.Prefs {}, false)
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        a.on(.Browsed { want: .Pane { pane: 0 }, path: "$dir/bin" }, mut cmds)
+        assert !a.save(1, false)
+        assert a.modal is .Confirm { act: .SaveConflict { pane: 1 }, title: _, body: _, yes: _, other: _ }
+        a.on(.Cancel, mut cmds)
+        a.on(.Do(.SaveAs), mut cmds)
+        a.on(.Edit { field: .Input, text: "$dir/copy" }, mut cmds)
+        a.on(.Submit, mut cmds)
+        assert !std.sys.Fs.exists("$dir/out")? && !std.sys.Fs.exists("$dir/copy")?
+        a.on(.Submit, mut cmds)
+        assert std.sys.Fs.read_text("$dir/copy")? == "(??)base\n"
+    }
+}

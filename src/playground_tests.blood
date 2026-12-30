@@ -220,7 +220,7 @@ test "check: links, pictures and submodules are there, and what is said about th
         save("$dir/sub", "Ana", [commit("Two", [text("s", "2\n")])])?
         let want = ["l: This is their version, without anything from ours", "sigil.png: This file changed, and it had no conflict", "sub: This file changed, and it had no conflict"]
         let waiting = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
-        assert waiting == want
+        assert waiting == [want[0].clone(), "sigil.png: The working file differs from what is staged for the merge", "sub: The working file differs from what is staged for the merge"]
         save(dir, "Ana", [commit("Merged", [])])?
         let done = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
         assert done == want
@@ -228,5 +228,205 @@ test "check: links, pictures and submodules are there, and what is said about th
         must("$dir", "Ana", ["commit", "-q", "--amend", "-m", "Merged"])?
         let gone = ["${f.file}: ${f.say}" for f in meld.conflicts.check(dir)?.findings]
         assert gone == ["l: The file is gone, with the changes of both sides", "sigil.png: This file had no conflict, and it is gone", want[2].clone()]
+    }
+}
+
+test "a saved copy cannot resolve the original conflict" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let r = meld.app.rig(["$dir/f"])
+        assert r.held.app.tabs[0].file.conflicts() == 1
+        r.held.app.tabs[0].file.push(0, 0, 1, .Replace)
+        r.press(.SaveAs)
+        r.send(.Edit { field: .Input, text: "$dir/copy" })
+        r.send(.Submit)
+        assert !std.sys.Fs.read_text("$dir/copy")?.contains("<<<<<<<")
+        assert std.sys.Fs.read_text("$dir/f")?.contains("<<<<<<<")
+        r.press(.CloseTab)
+        assert r.held.app.modal is .None
+        assert !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+    }
+}
+
+test "check inspects the staged resolution and refuses unrelated unmerged entries" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["config", "core.filemode", "true"])?
+        std.sys.write_text("$dir/f", "1\nstashed\n3\n4\n5\n6\n7\n8\n")?
+        must(dir, "Ana", ["stash", "push", "-q"])?
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        must(dir, "Ana", ["add", "f"])?
+        std.sys.write_text("$dir/f", "1\nzwei\ntwo\n3\n4\n5\n6\n7\n8\n")?
+        assert [f.what.clone() for f in meld.conflicts.check(dir)?.findings] == ["markers", "unstaged"]
+        let staged = meld.conflicts.report(dir, "")?
+        assert staged.resolved == 0 && staged.conflicts.len() == 1 && staged.conflicts[0].lines is .Some(_)
+        must(dir, "Ana", ["add", "f"])?
+        assert meld.conflicts.check(dir)?.ok && meld.conflicts.report(dir, "")?.conflicts.is_empty()
+        assert meld.dirdiff.run("chmod", ["+x", "$dir/f"]) == ""
+        must(dir, "Ana", ["add", "f"])?
+        let changed = meld.conflicts.check(dir)?
+        assert !changed.ok && changed.findings[0].say.contains("100755")
+        assert meld.dirdiff.run("chmod", ["-x", "$dir/f"]) == ""
+        save(dir, "Ana", [commit("Merged", [])])?
+        assert meld.conflicts.check(dir)?.ok
+        assert git(dir, "Ana", ["stash", "apply", "-q"])?.code == 1
+        assert !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+        assert (try meld.conflicts.check(dir)).ok() is .None
+    }
+}
+
+test "a changed working file cannot be staged by a pending resolution prompt" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let r = meld.app.rig(["$dir/f"])
+        r.held.app.tabs[0].file.push(0, 0, 1, .Replace)
+        assert r.held.app.save(1, false)
+        r.press(.CloseTab)
+        assert r.held.app.modal is .Confirm { act: .Resolve { tab: _ }, title: _, body: _, yes: _, other: _ }
+        std.sys.write_text("$dir/f", "another writer\n")?
+        r.send(.Submit)
+        assert !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+        assert std.sys.Fs.read_text("$dir/f")? == "another writer\n"
+    }
+}
+
+test "Read As cannot approve a resolution written by another program" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let r = meld.app.rig(["$dir/f"])
+        r.held.app.tabs[0].file.push(0, 0, 1, .Replace)
+        assert r.held.app.save(1, false)
+        std.sys.write_text("$dir/f", "external\n")?
+        assert !r.held.app.tabs[0].file.can_resolve()
+        r.held.app.tabs[0].file.focus = 1
+        r.send(.Do(.ReadAs { ix: 0 }))
+        assert r.held.app.tabs[0].file.panes[1].text.lines == ["external", ""]
+        assert !r.held.app.tabs[0].file.can_resolve()
+        r.press(.CloseTab)
+        assert r.held.app.modal is .None && !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+    }
+}
+
+test "a changed executable bit prevents staging a pending resolution" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["config", "core.filemode", "true"])?
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let r = meld.app.rig(["$dir/f"])
+        r.held.app.tabs[0].file.push(0, 0, 1, .Replace)
+        assert r.held.app.save(1, false)
+        r.press(.CloseTab)
+        assert meld.dirdiff.run("chmod", ["+x", "$dir/f"]) == ""
+        r.send(.Submit)
+        assert !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+        assert r.held.app.notice.contains("changed")
+    }
+}
+
+test "marker-free edits still need staging and staged blank lines outside conflicts need review" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        save(dir, "Ana", [commit("Another file", [text("g", "unchanged\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Same file", [text("g", "unchanged\n")])])?
+        assert git(dir, "Ana", ["merge", "side"])?.code == 1
+        std.sys.write_text("$dir/f", "1\ntwo\nzwei\n3\n4\n5\n6\n7\n8\n")?
+        let pending = meld.conflicts.report(dir, "")?
+        assert pending.resolved == 1 && pending.conflicts.is_empty() && pending.pending == ["f"]
+        must(dir, "Ana", ["add", "f"])?
+        assert meld.conflicts.check(dir)?.ok
+        for contents in ["unchanged", "\nunchanged\n", "unchanged\r\n"] {
+            std.sys.write_text("$dir/g", contents)?
+            must(dir, "Ana", ["add", "g"])?
+            let c = meld.conflicts.check(dir)?
+            assert !c.ok && c.findings.len() == 1 && c.findings[0].file == "g" && c.findings[0].what == "outside"
+        }
+        must(dir, "Ana", ["commit", "-qm", "Merge"])?
+        assert !meld.conflicts.check(dir)?.ok
+    }
+}
+
+test "Read As cannot make saved Git markers eligible for staging" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let markers = std.sys.Fs.read_text("$dir/f")?
+        let r = meld.app.rig(["$dir/f"])
+        r.held.app.tabs[0].file.focus = 1
+        r.held.app.tabs[0].file.select_all()
+        // An even byte count also decodes as UTF-16, hiding the ASCII markers.
+        r.held.app.tabs[0].file.insert(if markers.len() % 2 == 0 { markers.clone() } else { "x$markers" })
+        assert !r.held.app.save(1, false)
+        r.send(.Submit)
+        assert !r.held.app.tabs[0].file.modified() && !r.held.app.tabs[0].file.can_resolve()
+        r.send(.Do(.ReadAs { ix: 1 }))
+        assert r.held.app.tabs[0].file.panes[1].text.encoding is .Utf16 { .. }
+        assert !r.held.app.tabs[0].file.can_resolve()
+        r.press(.CloseTab)
+        assert r.held.app.modal is .None && !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+    }
+}
+
+test "partial markers keep their hunk number and pending staging preserves progress" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Main changes the last line", [text("f", "1\ntwo\n3\n4\n5\n6\nseven\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "side"])?
+        save(dir, "Ana", [commit("Side changes the last line", [text("f", "1\nzwei\n3\n4\n5\n6\nsieben\n")])])?
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let tail = "3\n4\n5\n6\n<<<<<<< HEAD\nsieben\n=======\nseven\n>>>>>>> main\n"
+        std.sys.write_text("$dir/f", "1\n(??)2\n$tail")?
+        let mixed = meld.conflicts.report(dir, "")?
+        assert mixed.resolved == 0 && mixed.conflicts.len() == 2 && mixed.pending.is_empty()
+        assert one(mixed, "f#1").kind == "markers" && one(mixed, "f#1").lines == .Some([2, 2])
+        assert one(mixed, "f#2").lines == .Some([7, 11])
+        std.sys.write_text("$dir/f", "1\nzwei\ntwo\n$tail")?
+        let left = meld.conflicts.report(dir, "")?
+        assert left.resolved == 1 && left.conflicts.len() == 1 && left.conflicts[0].id == "f#2"
+        std.sys.write_text("$dir/f", "1\nzwei\ntwo\n3\n4\n5\n6\nsieben\nseven\n")?
+        let pending = meld.conflicts.report(dir, "")?
+        assert pending.resolved == 2 && pending.conflicts.is_empty() && pending.pending == ["f"]
+        assert pending.text().contains("Awaiting git add or git rm\n  f")
+        must(dir, "Ana", ["add", "f"])?
+        let done = meld.conflicts.report(dir, "")?
+        assert done.resolved == 2 && done.conflicts.is_empty() && done.pending.is_empty()
+        std.sys.write_text("$dir/f", "1\nzwei\ntwo\n3\n4\n5\n6\n(??)7\n")?
+        must(dir, "Ana", ["add", "f"])?
+        let staged = meld.conflicts.report(dir, "")?
+        assert staged.resolved == 1 && staged.conflicts.len() == 1 && staged.pending.is_empty()
+        assert one(staged, "f#2").kind == "markers" && one(staged, "f#2").lines == .Some([8, 8])
+    }
+}
+
+test "check reports line ending changes and a missing newline at a final conflict" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["config", "core.autocrlf", "false"])?
+        save(dir, "Ana", [commit("Only zwei", [text("f", "zwei\n")])])?
+        must(dir, "Ana", ["checkout", "-q", "main"])?
+        save(dir, "Ana", [commit("Only two", [text("f", "two\n")])])?
+        assert git(dir, "Ana", ["merge", "side"])?.code == 1
+        for contents in ["two\nzwei\n", "\u{feff}two\nzwei\n", "two\r\nzwei\r\n", "two\nzwei"] {
+            std.sys.write_text("$dir/f", contents)?
+            must(dir, "Ana", ["add", "f"])?
+            let c = meld.conflicts.check(dir)?
+            if contents == "two\nzwei\n" { assert c.ok }
+            else { assert !c.ok && c.findings.len() == 1 && c.findings[0].what == "outside" }
+        }
+        must(dir, "Ana", ["commit", "-qm", "Merge"])?
+        assert !meld.conflicts.check(dir)?.ok
     }
 }

@@ -73,7 +73,11 @@ bloody-meld mine.txt base.txt theirs.txt                 # merge into the middle
 bloody-meld --auto-merge mine.txt base.txt theirs.txt    # start with everything that doesn't conflict merged
 ```
 
-The arrows between the panes push a change into the middle. You can also type there.
+Automatic merging marks unresolved lines with `(??)`. Use the arrows between the panes to push a change into
+the middle, or type there to combine changes. Add `--output result.txt` to save to a separate file.
+Automatic merging includes changes to blank lines and the final newline even when **Ignore blank lines**
+hides them. Recent comparisons remember the merge mode and the output path. Reopening a merge
+runs it again from the inputs. If a separate output already exists, saving asks before replacing it.
 
 ### Version control
 
@@ -105,8 +109,8 @@ merged. Save it with Ctrl+S (⌘S) and close the window.
 **Everything is in the program.** Bloody Meld has no skill, plugin or MCP server to install or download. An agent only needs to run
 `bloody-meld`, which also tells it what to do, so the instructions always fit the version you have.
 
-These commands run in a terminal and don't open a window. `conflicts` and `check` never change a file, and need Git
-2.40 or newer.
+These commands run in a terminal and don't open a window. `conflicts` and `check` leave the working tree
+and index alone. Both need Git 2.40 or newer.
 
 ### Let an agent resolve conflicts
 
@@ -128,7 +132,7 @@ to run `bloody-meld agents`:
 ### See why each side changed
 
 ```sh
-bloody-meld conflicts            # every conflict that is still open
+bloody-meld conflicts            # unresolved conflicts and files still waiting for staging
 bloody-meld conflicts feature    # what would conflict if you merged the branch "feature" now
 bloody-meld conflicts --json     # all the details: the three texts, full commit messages and related lines
 ```
@@ -154,7 +158,15 @@ eternal_conflict.cpp:18  lost: A conflict was resolved without their change
   -     return hit * HELL_PERCENT / 100;
 ```
 
-It exits with 0 when there is nothing to look at and 1 when there is, so scripts can use it too.
+During a merge, `conflicts` and `check` read the working file for paths Git still lists as unmerged.
+Once you remove the last marker in a text file, `conflicts --json` counts its conflicts as resolved
+and lists the path in `pending` until you stage the file or its deletion.
+After you stage a path, both inspect the staged copy. If you edit it again, `check` flags the unstaged
+changes. [Compare the two copies](docs/problems.md#with-git) before staging again.
+After the merge, `check` inspects the merge commit at HEAD.
+
+It exits with 0 if it detects no problems, 1 if it finds something to review, and 2 if it cannot check the merge.
+Review `git diff --cached` before committing and run the project's tests too.
 
 ## Practise on a sample
 
@@ -200,7 +212,7 @@ paths.
 
 I'm a fan of the original project, and that's why I've been fighting to have [Meld on my Mac since 2013](https://gist.github.com/p1nox/6102015). You can see all the fixes and tweaks of the past [13+ years](https://gist.github.com/p1nox/6102015/revisions) in the gist's history. Meld has been my favorite merge tool since the beginning, and I'm grateful to the people who kept bringing it to Mac. A special shout-out to [@dehesselle](https://gitlab.com/dehesselle) for maintaining the [macOS version of Meld](https://gitlab.com/dehesselle/meld_macos).
 
-In these times of "code gen abundance", and with Claude's promotions every now and then, I had the idea of rewriting it in Blood, because why not, even if [Tampon](https://x.com/thekitze/status/2137107194650698108) is on the way? 😂. Why the aesthetics? ["Blood is the key!"](https://youtu.be/0SSYzl9fXOQ?t=155) and the [Eternal Conflict](https://diablo.fandom.com/wiki/Eternal_Conflict) unleashed my [Diablo](https://en.wikipedia.org/wiki/Diablo_(series)) memories. Also, the name was too cool not to own, 🩸🔀.
+In these times of "code gen abundance", and AI providers promotions every now and then, I had the idea of rewriting it in Blood, because why not, even if [Tampon](https://x.com/thekitze/status/2137107194650698108) is on the way? 😂. Why the aesthetics? ["Blood is the key!"](https://youtu.be/0SSYzl9fXOQ?t=155) + [Eternal Conflict](https://diablo.fandom.com/wiki/Eternal_Conflict) = [Diablo](https://en.wikipedia.org/wiki/Diablo_(series)) and [Meld](https://meldmerge.org) circle is complete 👹🩸🔀.
 
 ## Not here yet
 

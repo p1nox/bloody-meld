@@ -358,7 +358,7 @@ test "a save that fails or isn't sure never counts as saved" {
         r.press(.Quit)
         r.send(.Other)
         assert !r.held.quit && r.held.app.tabs[0].file.modified()
-        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0, disk: _ }, title: _, body: _, yes: _, other: _ }
         assert std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n"
         // Enter keeps the file as it is.
         r.key(.Enter, ui.Mods {})
@@ -373,7 +373,7 @@ test "a save that fails or isn't sure never counts as saved" {
         r.held.app.modal = .Confirm { act: .SaveUtf8 { pane: 0 }, title: "", body: "", yes: "", other: "" }
         r.send(.Submit)
         assert std.sys.Fs.read_text("$dir/a.txt")? == "theirs\n" && r.held.app.tabs[0].file.modified()
-        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0, disk: _ }, title: _, body: _, yes: _, other: _ }
     }
 }
 

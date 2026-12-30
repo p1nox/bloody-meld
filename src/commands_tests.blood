@@ -156,7 +156,7 @@ test "saving over a file that changed, once that is confirmed, and pasting" {
         assert line(r, 0, 0) == "one two"
         std.sys.write_text("$dir/a", "from another program")?
         r.press(.Save)
-        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0 }, title: _, body: _, yes: _, other: _ }
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0, disk: _ }, title: _, body: _, yes: _, other: _ }
         // Nothing is pasted behind a question.
         r.held.app.pasted("!")
         assert line(r, 0, 0) == "one two" && std.sys.Fs.read_text("$dir/a")? == "from another program"

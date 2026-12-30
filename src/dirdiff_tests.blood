@@ -227,3 +227,20 @@ test "folders that can't be read aren't called the same, and new files show with
         assert gone.note().contains("why") && gone.failed()
     }
 }
+
+test "a stopped scan never calls unread folders identical" {
+    provide { std.sys.Host } {
+        let top = fresh("stopped")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        write("$top/a/sub/file", "one")?
+        write("$top/b/sub/file", "two")?
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        assert d.scanning()
+        d.stop()
+        assert d.note().is_empty() && d.nodes[0].state is .Pending
+        d.rescan()
+        finish(mut d)
+        assert d.nodes[0].state is .Modified
+    }
+}

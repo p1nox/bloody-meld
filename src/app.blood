@@ -54,16 +54,17 @@ pub enum Want { Slot { slot: u64, folder: bool }, Pane { pane: u64 }, Input }
 /// Something that waits for a yes.
 @derive(Eq, Show)
 pub enum Act {
-    SaveOver { pane: u64 }
-    SaveAs { pane: u64, path: str }
+    SaveOver { pane: u64, disk: Option<u64> }
+    SaveAs { pane: u64, path: str, disk: Option<u64>, utf8: bool }
     SaveUtf8 { pane: u64 }
-    SavePatch { path: str, from: u64, to: u64 }
+    SaveConflict { pane: u64 }
+    SavePatch { path: str, from: u64, to: u64, disk: Option<u64> }
     Transfer { nodes: Vec<u64>, from: u64, to: u64 }
     Trash { nodes: Vec<u64>, side: u64 }
     /// By path: the list can be read again while the question is open.
     Vc { verb: meld.vc.Verb, paths: Vec<str> }
     VcTrash { paths: Vec<str> }
-    Commit
+    Commit { outside: Vec<str> }
     Push
     Reload
     CloseTab { tab: u64 }
@@ -135,6 +136,8 @@ pub struct App {
     pub prefs: meld.prefs.Prefs = meld.prefs.Prefs {}
     /// Settings and recent comparisons are written to disk. Off in tests.
     pub keep: bool = false
+    /// Rendering a snapshot has no user to answer a save prompt.
+    pub rendering: bool = false
     pub options: diff.Options = diff.Options {}
     pub dark: bool = true
     pub pt: f32 = 13.0
@@ -149,7 +152,7 @@ pub struct App {
     pub dragging: bool = false
     /// Something to say above any tab.
     pub notice: str = ""
-    pub recent: Vec<Vec<str>> = []
+    pub recent: Vec<meld.prefs.Recent> = []
     pub messages: Vec<str> = []
     pub polls: u64 = 0
     /// Folders with unpacked archives, removed on the way out.
@@ -191,11 +194,14 @@ pub fn on_mac() -> bool { std.os.target() is .MacOs }
 // ---- Opening ----
 
 /// Opens a tab for these paths: a comparison, or the version control view for a single one.
-pub fn App.open(mut a: App, paths: [str]) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn App.open(mut a: App, paths: [str], automatic: bool = false, output: str = "", from_recent: bool = false) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let full = [expand(p) for p in paths]
+    let merge = automatic
     if full.len() == 1 && full[0].ends_with(".meldcmp") {
         let text = std.sys.Fs.read_text(full[0]) catch { _ => return a.refuse("Can't read ${full[0]}") }
-        full = meld.prefs.read_meldcmp(text)
+        let saved = meld.prefs.read_meldcmp(text)
+        full = saved.0.clone()
+        merge = saved.1
         if full.is_empty() || full.len() > 3 { return a.refuse("${paths[0]} doesn't hold a comparison") }
     }
     let kinds: Vec<Option<std.sys.FileKind>> = []
@@ -209,7 +215,9 @@ pub fn App.open(mut a: App, paths: [str]) -> bool needs { std.sys.Fs, std.sys.Pr
             .None => if !full[i].is_empty() { return a.refuse("There is no file or folder at ${full[i]}") }
         }
     }
-    a.remember(full)
+    if merge && full.len() != 3 { return a.refuse("A merge needs three files") }
+    if !output.is_empty() && full.len() < 2 { return a.refuse("An output needs two or three files") }
+    a.remember(full, merge, output)
     if full.len() == 1 {
         if dirs + files == 0 { return a.refuse("Choose a file or folder") }
         return a.open_vc(full[0])
@@ -234,6 +242,10 @@ pub fn App.open(mut a: App, paths: [str]) -> bool needs { std.sys.Fs, std.sys.Pr
         if archives { return a.open_archives(full) }
     }
     a.add_files(full)
+    if a.tabs[a.cur].kind is .File {
+        if !output.is_empty() { a.tabs[a.cur].file.set_output(output, from_recent) }
+        if merge { a.tabs[a.cur].file.auto_merge() }
+    }
     true
 }
 
@@ -370,7 +382,7 @@ pub fn App.refuse(mut a: App, why: str) -> bool {
 
 /// `@blank` is an empty pane. `~` is for paths typed into the window, which no shell expanded.
 priv fn expand(path: str) -> str needs { std.sys.Env } {
-    let p = path.trim()
+    let p = path
     if p == "@blank" { return "" }
     if p == "~" || p.starts_with("~/") {
         if std.sys.home_dir() is .Some(h) { return "$h${p[1..p.len()]}" }
@@ -503,12 +515,17 @@ pub fn App.save_prefs(mut a: App) needs { std.sys.Fs, std.sys.Env } {
     if !problem.is_empty() { a.notice = move problem }
 }
 
-priv fn App.remember(mut a: App, paths: Vec<str>) needs { std.sys.Fs, std.sys.Env } {
+priv fn App.remember(mut a: App, paths: Vec<str>, merge: bool, output: str) needs { std.sys.Fs, std.sys.Env } {
     if !a.keep || paths == ["" for _ in paths] { return }
     // Full paths, so they work from any folder.
     let full: Vec<str> = []
     for p in paths { full.push(if p.is_empty() { "" } else { (try std.sys.Fs.resolve(p)).ok() ?? p.clone() }) }
-    meld.prefs.remember(full)
+    let target = output.clone()
+    if !output.is_empty() && !output.starts_with("/") {
+        let .Some(here) = (try std.sys.Fs.resolve(".")).ok() else { return }
+        target = std.path.join(here, output)
+    }
+    meld.prefs.remember(meld.prefs.Recent { paths: move full, merge, output: move target })
 }
 
 // ---- Layout ----
@@ -609,6 +626,18 @@ pub fn Tab.title(t: Tab) -> str {
 /// Saves one pane, asking first when that needs a decision.
 pub fn App.save(mut a: App, pane: u64, force: bool) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let t = a.cur
+    if !force && pane == 1 && a.tabs[t].file.needs_conflict_warning() {
+        a.modal = .Confirm {
+            act: .SaveConflict { pane }, title: "Save with conflicts?", yes: "Save anyway", other: ""
+            body: "The result contains conflict markers or differs from both sides. Check each conflict before saving."
+        }
+        return false
+    }
+    a.write_pane(pane, force)
+}
+
+priv fn App.write_pane(mut a: App, pane: u64, force: bool) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let t = a.cur
     let result: meld.filediff.Saved = .CantEncode
     if a.tabs[t].file.panes[pane].text.encoding is .Other { ix } && !a.tabs[t].file.panes[pane].target.is_empty() && a.tabs[t].file.panes[pane].problem.is_empty() {
         let plain = a.tabs[t].file.panes[pane].text.encode() ?? []
@@ -623,9 +652,23 @@ pub fn App.save(mut a: App, pane: u64, force: bool) -> bool needs { std.sys.Fs, 
         }
         .Failed => {}
         .NeedsPath => a.ask_path(pane)
-        .ChangedOnDisk => a.modal = .Confirm {
-            act: .SaveOver { pane }, title: "The file changed on disk", yes: "Save anyway", other: ""
-            body: "${a.tabs[t].file.panes[pane].target} is not what it was when you opened it. Saving replaces the newer version."
+        .ChangedOnDisk => {
+            let path = a.tabs[t].file.panes[pane].target.clone()
+            let disk = meld.filediff.disk_hash(path)
+            if disk is .None && !meld.filediff.unchanged(path, disk) {
+                a.tabs[t].file.message = "Can't check $path for changes. Choose another name."
+                a.ask_path(pane)
+            } else if a.tabs[t].file.panes[pane].confirm_output && disk is .Some(_) {
+                a.modal = .Confirm {
+                    act: .SaveOver { pane, disk }, title: "Replace the previous result?", yes: "Replace", other: ""
+                    body: "Reopening this comparison left out any edits saved in $path. Saving replaces that file."
+                }
+            } else {
+                a.modal = .Confirm {
+                    act: .SaveOver { pane, disk }, title: "The file changed on disk", yes: "Save anyway", other: ""
+                    body: if disk is .None { "$path was removed. Saving creates it again." } else { "$path changed since you opened it. Saving replaces the newer version." }
+                }
+            }
         }
         .CantEncode => a.modal = .Confirm {
             act: .SaveUtf8 { pane }, title: "Some characters don't fit", yes: "Save as UTF-8", other: ""
@@ -670,7 +713,7 @@ pub fn App.ask_close(mut a: App, tab: u64) needs { std.sys.Fs, std.sys.Process, 
         }
         return
     }
-    if a.tabs[tab].kind is .File && a.tabs[tab].file.resolves is .Some(at) && a.tabs[tab].file.wrote {
+    if a.tabs[tab].kind is .File && a.tabs[tab].file.resolves is .Some(at) && a.tabs[tab].file.can_resolve() {
         a.modal = .Confirm {
             act: .Resolve { tab }, title: "Mark the conflict as resolved?", yes: "Mark as resolved", other: "Leave it"
             body: "You saved a merge of ${at.1}. Marking it tells the version control program that the conflict is settled."
@@ -681,6 +724,10 @@ pub fn App.ask_close(mut a: App, tab: u64) needs { std.sys.Fs, std.sys.Process, 
 }
 
 pub fn App.ask_quit(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if a.rendering {
+        cmds.quit()
+        return
+    }
     let n: u64 = 0
     for t in a.tabs { if t.kind is .File && t.file.modified() { n += 1 } }
     if n == 0 && !a.busy.is_empty() {
@@ -697,30 +744,57 @@ pub fn App.ask_quit(mut a: App, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// The new destination belongs to the pane only once the write succeeds. A second
+/// question carries the proposed destination, leaving Cancel with nothing to undo.
+priv fn App.save_copy(mut a: App, pane: u64, path: str, utf8: bool, disk: Option<u64>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let t = a.cur
+    let was = a.tabs[t].file.panes[pane].clone()
+    a.tabs[t].file.save_as(pane, path)
+    if utf8 {
+        a.tabs[t].file.panes[pane].text.encoding = .Utf8
+        a.tabs[t].file.panes[pane].chosen = .None
+    }
+    a.tabs[t].file.panes[pane].disk = disk
+    if a.write_pane(pane, false) { return }
+    if a.modal is .Confirm { act: .SaveUtf8 { pane: _ }, title, body, yes, other } {
+        a.modal = .Confirm {
+            act: .SaveAs { pane, path: path.clone(), disk, utf8: true }
+            title: title.clone(), body: body.clone(), yes: yes.clone(), other: other.clone()
+        }
+    } else if a.modal is .Confirm { act: .SaveOver { pane: _, disk: _ }, title: _, body: _, yes: _, other: _ } {
+        a.modal = .None
+        a.tabs[t].file.message = "$path changed while saving. Try Save As again."
+    }
+    a.tabs[t].file.panes[pane] = move was
+}
+
 /// Carries out what was asked for.
 priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let t = a.cur
     match act {
-        .SaveOver { pane } => { let _ = a.save(pane, true) }
-        .SaveAs { pane, path } => {
-            let p = a.tabs[t].file.panes[pane]
-            let (path0, target, label, disk, saved) = (p.path.clone(), p.target.clone(), p.label.clone(), p.disk, p.saved)
-            a.tabs[t].file.save_as(pane, path)
-            if !a.save(pane, true) && a.modal is .None {
-                // It is still the file it was.
-                a.tabs[t].file.panes[pane].path = move path0
-                a.tabs[t].file.panes[pane].target = move target
-                a.tabs[t].file.panes[pane].label = move label
-                a.tabs[t].file.panes[pane].disk = disk
-                a.tabs[t].file.panes[pane].saved = saved
+        .SaveOver { pane, disk } => {
+            // Approval belongs to the version seen when the dialog opened.
+            let old = a.tabs[t].file.panes[pane].disk
+            let confirm = a.tabs[t].file.panes[pane].confirm_output
+            a.tabs[t].file.panes[pane].confirm_output = false
+            a.tabs[t].file.panes[pane].disk = disk
+            if !a.write_pane(pane, false) {
+                a.tabs[t].file.panes[pane].disk = old
+                a.tabs[t].file.panes[pane].confirm_output = confirm
             }
         }
+        .SaveConflict { pane } => { let _ = a.write_pane(pane, false) }
+        .SaveAs { pane, path, disk, utf8 } => a.save_copy(pane, path, utf8, disk)
         .SaveUtf8 { pane } => {
             a.tabs[t].file.panes[pane].text.encoding = .Utf8
             a.tabs[t].file.panes[pane].chosen = .None
-            let _ = a.save(pane, false)
+            let _ = a.write_pane(pane, false)
         }
-        .SavePatch { path, from, to } => {
+        .SavePatch { path, from, to, disk } => {
+            if !meld.filediff.unchanged(path, disk) {
+                a.tabs[t].file.message = "$path changed while saving. Try saving the patch again."
+                return
+            }
             let text = a.tabs[t].file.patch(from, to)
             a.tabs[t].file.message = try {
                 std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
@@ -731,7 +805,7 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
         .Trash { nodes, side } => a.tabs[t].dir.trash(nodes, side)
         .Vc { verb, paths } => a.tabs[t].vc.apply(verb, a.tabs[t].vc.having(paths))
         .VcTrash { paths } => a.tabs[t].vc.trash(a.tabs[t].vc.having(paths))
-        .Commit => a.commit()
+        .Commit { outside } => a.confirm_commit(outside)
         .Push => a.sync(true)
         .Reload => {
             a.tabs[t].file.reload()
@@ -739,7 +813,12 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
         }
         .CloseTab { tab } => a.close(tab)
         .Resolve { tab } => {
-            if tab < a.tabs.len() && a.tabs[tab].file.resolves is .Some(at) {
+            if tab >= a.tabs.len() { return }
+            if !a.tabs[tab].file.can_resolve() {
+                a.notice = "The saved merge changed. Check it again before marking it as resolved."
+                return
+            }
+            if a.tabs[tab].file.resolves is .Some(at) {
                 let (root, path) = at.clone()
                 match try meld.vc.Vc.open(root, a.prefs.git) {
                     .Ok(vc) => {
@@ -788,7 +867,7 @@ test "the heart beats three times and then rests" {
 }
 
 /// Whether answering yes loses nothing.
-pub fn Act.safe(act: Act) -> bool { act is .Resolve { tab: _ } | .Push | .Commit }
+pub fn Act.safe(act: Act) -> bool { act is .Resolve { tab: _ } | .Push | .Commit { outside: _ } }
 
 /// What takes the keys when a dialog opens: its text field, or the button that loses nothing.
 priv fn Modal.start(m: Modal) -> Option<ui.Id> {
@@ -1067,18 +1146,12 @@ priv fn dark_mode() -> bool needs { std.sys.Process } {
 pub fn App.begin(mut a: App, args: meld.cli.Args) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let first: Option<u64> = .None
     for i in 0..args.tabs.len() {
-        let opened = a.open(args.tabs[i])
+        let opened = if i == 0 { a.open(args.tabs[i], args.auto_merge, args.output) } else { a.open(args.tabs[i]) }
         if first is .None { first = .Some(a.cur) }
         if !opened || i > 0 { continue }
         let t = a.cur
         if a.tabs[t].kind is .File {
             for k in 0..std.num.min<u64>(args.labels.len(), a.tabs[t].file.panes.len()) { a.tabs[t].file.panes[k].label = args.labels[k].clone() }
-            if args.auto_merge {
-                a.tabs[t].file.merge_all()
-                // On to the first conflict that is left.
-                a.tabs[t].file.start()
-            }
-            if !args.output.is_empty() { a.tabs[t].file.set_output(args.output) }
         }
         if a.tabs[t].kind is .Dir && !args.labels.is_empty() {
             a.tabs[t].dir.labels = [if k < args.labels.len() { args.labels[k].clone() } else { a.tabs[t].dir.label(k) } for k in 0..a.tabs[t].dir.roots.len()]
@@ -1177,7 +1250,7 @@ priv fn App.arrive(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Cloc
 
 priv fn App.compare_new(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let paths: Vec<str> = []
-    for p in a.tabs[a.cur].paths { if !p.trim().is_empty() { paths.push(p.clone()) } }
+    for p in a.tabs[a.cur].paths { if !p.is_empty() { paths.push(p.clone()) } }
     if paths.is_empty() {
         let _ = a.refuse("Type or choose what to compare")
         return
@@ -1193,8 +1266,16 @@ priv fn App.submit(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.s
     match move modal {
         .None | .About => {}
         .Confirm { act, title: _, body: _, yes: _, other: _ } => a.perform(act, mut cmds)
-        .Path { pane } => a.save_to(.SaveAs { pane, path: expand(a.input) }, .Path { pane }, mut cmds)
-        .Patch { from, to } => a.save_to(.SavePatch { path: expand(a.input), from, to }, .Patch { from, to }, mut cmds)
+        .Path { pane } => {
+            let path = expand(a.input)
+            let disk = meld.filediff.disk_hash(path)
+            a.save_to(.SaveAs { pane, path: move path, disk, utf8: false }, .Path { pane }, mut cmds)
+        }
+        .Patch { from, to } => {
+            let path = expand(a.input)
+            let disk = meld.filediff.disk_hash(path)
+            a.save_to(.SavePatch { path: move path, from, to, disk }, .Patch { from, to }, mut cmds)
+        }
         .Line => {
             let n = a.input.trim().parse_u64() ?? 0
             if n > 0 { a.tabs[a.cur].file.go_to_line(n - 1) }
@@ -1211,10 +1292,19 @@ priv fn App.save_to(mut a: App, act: Act, move dialog: Modal, mut cmds: ui.Cmds<
         a.modal = move dialog
         return
     }
+    let conflicts = act is .SaveAs { pane: 1, path: _, disk: _, utf8: _ } && a.tabs[a.cur].file.needs_conflict_warning()
     if (try std.sys.Fs.exists(path)).ok() ?? true {
+        let warning = if conflicts { " Check the unresolved conflicts before saving." } else { "" }
         a.modal = .Confirm {
             act: act.clone(), title: "Replace this file?", yes: "Replace", other: ""
-            body: "$path already exists. Saving replaces what is in it."
+            body: "$path already exists. Saving replaces what is in it.$warning"
+        }
+        return
+    }
+    if conflicts {
+        a.modal = .Confirm {
+            act: act.clone(), title: "Save with conflicts?", yes: "Save anyway", other: ""
+            body: "The result contains conflict markers or differs from both sides. Check each conflict before saving."
         }
         return
     }

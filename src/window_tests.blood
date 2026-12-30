@@ -239,12 +239,18 @@ test "saving under a name that exists asks first" {
         assert r.held.app.input.len() == had.len() + 1
         r.send(.Edit { field: .Input, text: "$dir/there" })
         r.key(.Enter, ui.Mods {})
-        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _ }, title: _, body: _, yes: _, other: _ }
+        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _, disk: _, utf8: false }, title: _, body: _, yes: _, other: _ }
         r.key(.Enter, ui.Mods {})
         assert r.held.app.modal is .None && std.sys.Fs.read_text("$dir/there")? == "keep"
         // The keys are back in the text.
         r.input(.Commit { text: "!" })
         assert line(r, 0, 0) == "hello!"
+        r.press(.Save)
+        r.send(.Edit { field: .Input, text: "$dir/there" })
+        r.key(.Enter, ui.Mods {})
+        std.sys.write_text("$dir/there", "newer")?
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/there")? == "newer" && r.held.app.tabs[0].file.modified()
         r.press(.Save)
         r.send(.Edit { field: .Input, text: "$dir/there" })
         r.key(.Enter, ui.Mods {})
@@ -330,5 +336,66 @@ test "copying through a link that leaves the folder asks, and says where it goes
         r.held.app.select(1, 0, .One)
         r.press(.PushRight)
         assert r.held.app.modal is .Confirm { act: _, title, body, yes: _, other: _ } && title.starts_with("Replace") && body.contains("writes to $dir/out/f")
+    }
+}
+
+test "cancel save as when encoding fails" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.write("$dir/a", [233u8])?
+        std.sys.write_text("$dir/b", "other")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.input(.Commit { text: "好" })
+        r.press(.SaveAs)
+        r.send(.Edit { field: .Input, text: "$dir/new" })
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.modal is .Confirm { act: .SaveAs { pane: 0, path: _, disk: _, utf8: true }, title: _, body: _, yes: _, other: _ }
+        r.key(.Escape, ui.Mods {})
+        assert r.held.app.modal is .None && r.held.app.tabs[0].file.panes[0].target == "$dir/a"
+        assert !std.sys.Fs.exists("$dir/new")?
+        r.press(.SaveAs)
+        r.send(.Edit { field: .Input, text: "$dir/new" })
+        r.send(.Submit)
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/new")?.contains("好") && std.sys.Fs.read("$dir/a")? == [233u8]
+    }
+}
+
+test "a second external change needs a new overwrite decision" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "old")?
+        std.sys.write_text("$dir/b", "other")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.input(.Commit { text: "edit " })
+        std.sys.write_text("$dir/a", "first external edit")?
+        r.press(.Save)
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0, disk: _ }, title: _, body: _, yes: _, other: _ }
+        std.sys.write_text("$dir/a", "new external edit")?
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/a")? == "new external edit" && r.held.app.tabs[0].file.modified()
+        assert r.held.app.modal is .Confirm { act: .SaveOver { pane: 0, disk: _ }, title: _, body: _, yes: _, other: _ }
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/a")? == "edit old"
+    }
+}
+
+test "patch export rechecks the destination after confirmation" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "a")?
+        std.sys.write_text("$dir/b", "b")?
+        std.sys.write_text("$dir/out", "old")?
+        let r = rig(["$dir/a", "$dir/b"])
+        r.send(.Do(.Patch))
+        r.send(.Edit { field: .Input, text: "$dir/out" })
+        r.send(.Submit)
+        std.sys.write_text("$dir/out", "new")?
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/out")? == "new"
+        assert r.held.app.tabs[0].file.message.contains("changed")
     }
 }

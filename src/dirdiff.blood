@@ -153,9 +153,9 @@ pub fn DirDiff.scanning(d: DirDiff) -> bool { d.next < d.queue.len() }
 
 /// Leaves the rest of the scan. What wasn't compared yet stays that way.
 pub fn DirDiff.stop(mut d: DirDiff) {
+    // Each step updated its ancestors. Unvisited folders must stay pending.
     d.queue.clear()
     d.next = 0
-    d.settle_all()
     d.message = "Stopped before everything was compared. Reload to start again."
 }
 

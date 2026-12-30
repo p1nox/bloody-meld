@@ -145,3 +145,18 @@ test "comparing again only around an edit still leads from one text to the other
         }
     }
 }
+
+test "a merge keeps the common parts of an overlapping replacement" {
+    assert merged("XY", "ab", "XZ") == "Xb"
+    assert merged("XYZ", "abc", "QYR") == "aYc"
+    assert merged("XY", "", "XZ") == "X"
+    assert merge_all(cmp3("XY", "ab", "XZ"), chars("XY"), chars("ab"), chars("XZ"), true) == ["X", "(??)b"]
+    assert merge_all(cmp3("A", "", "B"), chars("A"), [], chars("B"), true) == ["(??)"]
+}
+
+test "a line deleted on both sides stays deleted even when their ranges differ" {
+    assert merged("ad", "abcd", "ab") == "abd"
+    assert merged("ae", "abcde", "abe") == "abe"
+    assert merged("ab", "abcd", "ad") == "abd"
+    assert merge_all(cmp3("ad", "abcd", "ab"), chars("ad"), chars("abcd"), chars("ab"), true) == ["a", "(??)b", "(??)d"]
+}
