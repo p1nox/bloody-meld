@@ -9,8 +9,8 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [1. Catch up with Meld](#1-catch-up-with-meld) | Done | Three things, [for later](#8-later) |
 | [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
-| [4. Documentation](#4-documentation) | Done | How to install with brew, after step 5 |
-| [5. Release it, with Homebrew](#5-release-it-with-homebrew) | Not started | Everything, starting with the push to GitHub |
+| [4. Documentation](#4-documentation) | Done | How to install with the script, after step 5 |
+| [5. Release it](#5-release-it) | Not started | Everything, starting with the [benchmarks](benchmarks.md) |
 | [6. A website](#6-a-website) | Not started | Needs step 5 |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
@@ -21,7 +21,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | macOS | Builds and passes all tests on Apple silicon. Needs macOS 15 or newer. Intel Macs are untested. |
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
-| Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
+| Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it). |
 | Tests | 190 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
@@ -222,11 +222,26 @@ Done:
 - [common problems](problems.md), with the messages that the program really prints;
 - [how to contribute](../CONTRIBUTING.md): the tests, how the code is arranged, and what came from Meld.
 
-Still missing: how to install with brew, after step 5.
+Still missing: how to install with the script, after step 5.
 
-## 5. Release it, with Homebrew
+## 5. Release it
 
-First, put the project online:
+**5a. Measure it against Meld.** Compare opening time, memory and size with Meld for Mac. The
+[benchmark guide](benchmarks.md) says how to do it fairly.
+
+- Write `make bench`: the test files, the timer and the table of results.
+- Run it, look at the pictures it saves, and put the results in the guide and the README.
+- Measure the published build again before announcing it, if anything changed since.
+
+**5b. Finish the security review** of 29 December 2026. It didn't cover most of the window code, or Blood's libraries.
+What it found in copying files and in opening them on a Mac is fixed. Still to do:
+
+- Say so when saving a file, or moving it to the trash, goes through a link that leads out of the folder. Copying does.
+- Keep the lists of recent comparisons and commit messages readable only by the user.
+- Take control characters out of error messages in the terminal, as `conflicts` and `check` do for what they print.
+- Check the Blood installer in `tests/linux/Dockerfile` against a checksum, as is done for wgpu-native.
+
+**5c. Put the project online.**
 
 - Push to GitHub (`p1nox/bloody-meld`). The repository is public already, but empty.
 - Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD. On Linux that is
@@ -235,45 +250,41 @@ First, put the project online:
 - Add a changelog, a form for reporting bugs, and a security page that says how to report a problem privately.
 - Add a short animation of a conflict being resolved to the README.
 
-Finish what the security review of 29 December 2026 left. It didn't cover most of the window code, or Blood's libraries.
-What it found in copying files and in opening them on a Mac is fixed. Still to do:
+**5d. Publish the builds.** Tag a version, and have the automatic builds attach one download each for macOS on
+Apple silicon, Linux on ARM and Linux on Intel/AMD, with a file of checksums.
 
-- Say so when saving a file, or moving it to the trash, goes through a link that leads out of the folder. Copying does.
-- Keep the lists of recent comparisons and commit messages readable only by the user.
-- Take control characters out of error messages in the terminal, as `conflicts` and `check` do for what they print.
-- Check the Blood installer in `tests/linux/Dockerfile` against a checksum, as is done for wgpu-native.
+- Put `COPYING` and `packaging/licenses` in each download, and link to the source of that version next to it: the
+  GPL asks for both.
+- Put `wgpu-native` and its licence in the Linux downloads, because few people have it. Our program looks for it in
+  `/usr/local/lib`, so the release build must also look next to itself.
+- Build the Linux downloads on the oldest system we want to support. A program built with a newer glibc doesn't
+  start on an older one.
 
-Then make it easy to install:
+**5e. Install with one command**, as [Ollama](https://ollama.com/download) does:
 
 ```sh
-brew install p1nox/tap/bloody-meld
+curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
 ```
 
-1. **Tag a version and attach built programs** for macOS on Apple silicon and Linux on ARM and Intel/AMD,
-   made by the automatic builds. Put `COPYING` and `packaging/licenses` in each download, and link to the source of
-   that version next to it: the GPL asks for both.
-2. **Create our own tap**, a repository named `homebrew-tap` with one formula that downloads those
-   programs. Building from source isn't practical there, because Blood itself isn't in Homebrew's main
-   list.
-3. **On Linux**, have the formula depend on `wgpu-native`. Homebrew has 29.0.1.1, the version tested here.
-   Our program looks for it in `/usr/local/lib`, so the release build must also look in Homebrew's folder.
-4. **For the macOS app** (`Bloody Meld.app`, for the Dock), use a cask. macOS blocks downloaded apps that
-   aren't signed and notarised, which takes a paid Apple Developer account. Until then, brew installs the
-   command only.
-
-Homebrew's main list comes later. Its [rules](https://docs.brew.sh/Package-Acceptance-Policy) ask for a
-repository at least 30 days old with 75 stars, 30 forks or 30 watchers. When the owner submits it, that
-rises to 225 stars, 90 forks or 90 watchers. It would also need Blood to be there first.
+- `install.sh` picks the download for the system, verifies its checksum, and installs to `~/.local/bin` without
+  `sudo`, with `bmeld` as the shorter name. Running it again updates.
+- It stops with a clear message on a system we don't support, and says so when `~/.local/bin` isn't in `PATH` or,
+  on Linux, when there is no Vulkan driver.
+- Its code is in a function that is called on the last line, so half a download does nothing.
+- It uses GitHub's link to the latest release, which skips anything marked as a pre-release. Don't mark 0.0.1 as one.
+- On a Mac it installs the command only at first. macOS doesn't block it, because `curl` doesn't mark files as
+  downloaded, as browsers do.
+- Test it on a clean Mac and in clean Linux containers. Then put it in the README.
 
 ## 6. A website
 
 A small site on GitHub Pages, kept in this repository, for people who haven't heard of Bloody Meld.
 
-- One page: what it does, a screenshot of a merge, how to install it with brew, and links to the
+- One page: what it does, a screenshot of a merge, how to install it with the script, and links to the
   documentation. It follows the [design notes](design.md), with Cinder as the icon.
 - Keep it in a `site/` folder, apart from `docs/`, and have GitHub publish it on every change to `main`.
-- It would be at `p1nox.github.io/bloody-meld`. This needs step 5 first: the page needs a brew
-  command that works.
+- It would be at `p1nox.github.io/bloody-meld`. This needs step 5 first: the page needs an
+  install command that works.
 
 ## 7. Windows
 
@@ -288,15 +299,28 @@ nothing about whether it would build on Windows.
 
 ## 8. Later
 
-The last three things Meld does that we don't. None of them holds up the steps above.
+None of this holds up the steps above. The last three things Meld does that we don't:
 
 - **Translations.** The app is in English only. Meld's 52 translations fit its own sentences, so most would have
   to be written again.
 - **Dropping files on the window.** Blood's window library has to support it first.
 - **Remembering a maximised window.** Blood has to say whether the window is maximised first.
 
+Installing with Homebrew also comes later, with the downloads from step 5:
+
+- **Our own tap**, a repository named `homebrew-tap` with one formula that downloads the built programs. Building from
+  source isn't practical there, because Blood itself isn't in Homebrew's main list.
+- **On Linux**, the formula can depend on Homebrew's `wgpu-native`. It has 29.0.1.1, the version tested here. The
+  program must then look in Homebrew's folder too.
+- **For the macOS app**, a cask. That needs a signed and notarised app.
+- **Homebrew's main list** has [rules](https://docs.brew.sh/Package-Acceptance-Policy): a repository at least 30 days
+  old with 75 stars, 30 forks or 30 watchers. When the owner submits it, that rises to 225 stars, 90 forks or 90
+  watchers. It would also need Blood to be there first.
+
 ## Decisions needed
 
 - **The icon on a Mac.** Recent versions of macOS put Cinder on a light grey tile, as they do with every icon
   that doesn't fill their rounded square. Keep that, or make a Mac version with its own dark background.
-- **An Apple Developer account**, needed only for the app in the Dock, not for the brew command.
+- **The app for the Dock.** Should `install.sh` also install `Bloody Meld.app` on a Mac? The plan is the command only at first.
+- **An Apple Developer account**, needed only for an app that people download in a browser or with a Homebrew cask.
+  macOS blocks those unless they are signed and notarised. The install script doesn't need it.
