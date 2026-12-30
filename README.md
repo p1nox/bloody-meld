@@ -83,6 +83,11 @@ bloody-meld .    # what changed in this working copy
 
 Open a file to compare it with the last commit. A file in conflict opens as a three-way merge.
 
+**Be careful with a repository that came as an archive or a copied folder.** Its own Git settings can name programs to run, and
+Git runs them as soon as you open that folder or a file in it, or use `conflicts` or `check` there, as it does for
+`git status`. The other version control programs have settings like that too. A repository you cloned yourself doesn't
+bring any along, and comparing two folders (`bloody-meld folder1 folder2`) doesn't start Git.
+
 ### As Git's diff and merge tool
 
 ```sh
@@ -162,7 +167,7 @@ above come from it. The [guide](docs/playground.md) says what a good result is, 
 
 ## Build
 
-You need [Blood](https://github.com/anomalyco/blood#install) 0.0.26 or newer.
+You need [Blood](https://github.com/anomalyco/blood#get-started) 0.0.26 or newer.
 
 ```sh
 make            # builds ./bloody-meld

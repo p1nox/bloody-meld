@@ -22,7 +22,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it-with-homebrew). |
-| Tests | 134 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 142 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -173,8 +173,12 @@ can't write to your home folder. On Linux, run it in a container.
 | First version | 37 | 51 of 91 |
 | 29 December 2026, before adding tests for what was missed | 121 | 55 of 114 |
 | Later that day, with other breaks | 128 | 59 of 94 |
+| After the security review, only in `conflicts`, `dirdiff` and `commands` | 138 | 28 of 46 |
 
 The samples differ, so compare them loosely. Many of the missed breaks change nothing a person would notice.
+In the last one, `commands` had only 2 of 14 caught: mostly which menu items are grey, and some keys. The two in `dirdiff`
+that mattered have tests now.
+
 Done:
 
 - **Losing work:** saving while quitting, saving over a file that changed, and what is moved to the trash or replaced.
@@ -182,15 +186,16 @@ Done:
 - **Moving the cursor** and selecting with the keys, and clicking the arrows between three panes.
 - **What the window says.** Tests read the whole window as text: lists, menus and preferences. That needs no saved
   pictures and works the same on both systems.
-- **Conflicts Git can't show as three texts**, such as edited against deleted, and renames.
-
+- **Conflicts Git can't show as three texts**, such as edited against deleted, renames, links and submodules.
+- **Links that lead out of a folder**, and names that Git takes for patterns, such as `[id].tsx`.
 - **Colours and marks:** each kind of change, the words that differ, the current line, the selection, and what was found.
 - **The program itself.** `make check` also runs the commands that work without a window.
 - **A real window, on Linux.** `make check-linux` builds the project in a container and uses it with real keys: the
   clipboard, files that change on disk, the system's dark setting, the dialog for files, resolving, committing and
   pushing with Git, and `git mergetool`.
 
-Not covered: the real window on a Mac, where only drawing without a window is tested, and Wayland.
+Not covered: the real window on a Mac, where only drawing without a window is tested, Wayland, most of the menus, and
+files or archives that are damaged on purpose.
 
 ## 4. Documentation
 
@@ -214,6 +219,14 @@ First, put the project online:
 - Give the repository a description, topics, and a preview image for shared links.
 - Add a changelog, a form for reporting bugs, and a security page that says how to report a problem privately.
 - Add a short animation of a conflict being resolved to the README.
+
+Finish what the security review of 29 December 2026 left. It didn't cover most of the window code, or Blood's libraries.
+What it found in copying files and in opening them on a Mac is fixed. Still to do:
+
+- Say so when saving a file, or moving it to the trash, goes through a link that leads out of the folder. Copying does.
+- Keep the lists of recent comparisons and commit messages readable only by the user.
+- Take control characters out of error messages in the terminal, as `conflicts` and `check` do for what they print.
+- Check the Blood installer in `tests/linux/Dockerfile` against a checksum, as is done for wgpu-native.
 
 Then make it easy to install:
 

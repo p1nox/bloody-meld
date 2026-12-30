@@ -50,5 +50,12 @@ Git's credential helper, or run the command in a terminal.
 **“There is no font called …” in Preferences.** Use the name of the family, as other programs show it. Only fonts where
 every letter is as wide as the others work.
 
+**“Copy to another folder?” when copying between folders.** The folder you copy to has a link that leads out of it, and the
+copy would follow it. The question says where it would write. If you didn't expect that, cancel.
+
+**On a Mac, “Open in another program” shows a PDF or a web page as text.** Without a program in Preferences, everything
+but pictures goes to the text editor, because the Mac would run a script instead of showing it. Use “Open the folder” and
+open the file from the Finder.
+
 **A file named `check`, `conflicts`, `agents`, `playground` or `help` doesn't open.** Those are commands. Write
 `./check` for the file.
