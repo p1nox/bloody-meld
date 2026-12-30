@@ -20,6 +20,9 @@ install: bloody-meld
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 bloody-meld "$(DESTDIR)$(PREFIX)/bin/bloody-meld"
 	ln -sf bloody-meld "$(DESTDIR)$(PREFIX)/bin/bmeld"
+	install -d "$(DESTDIR)$(PREFIX)/share/doc/bloody-meld/blood"
+	install -m 644 COPYING "$(DESTDIR)$(PREFIX)/share/doc/bloody-meld/COPYING"
+	install -m 644 packaging/licenses/blood/* "$(DESTDIR)$(PREFIX)/share/doc/bloody-meld/blood"
 ifeq ($(shell uname),Linux)
 	install -d "$(DESTDIR)$(PREFIX)/share/applications"
 	install -m 644 packaging/bloody-meld.desktop "$(DESTDIR)$(PREFIX)/share/applications/bloody-meld.desktop"
@@ -38,6 +41,8 @@ app: bloody-meld
 	iconutil -c icns build/icon.iconset -o "$(APP)/Contents/Resources/AppIcon.icns"
 	cp packaging/Info.plist "$(APP)/Contents/Info.plist"
 	cp bloody-meld "$(APP)/Contents/MacOS/bloody-meld"
+	cp COPYING "$(APP)/Contents/Resources/COPYING"
+	cp -R packaging/licenses "$(APP)/Contents/Resources/licenses"
 	codesign --force --sign - "$(APP)"
 
 clean:

@@ -607,7 +607,9 @@ priv fn dialog(mut v: ui.View<meld.app.Msg>, a: meld.app.App, p: meld.theme.Pale
                 }
                 let name = v.style(ui.Style { font: ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.ui.text) })
                 v.text_box("name", "Bloody Meld ${meld.cli.VERSION}", .Fill, .Hug, name)
-                v.text_box("body", "A visual diff and merge tool for Linux and macOS: Meld, rewritten in Blood. Like Meld, it is free software under the GNU General Public License.", .Fill, .Hug, text)
+                v.text_box("body", "A visual diff and merge tool for Linux and macOS: Meld, rewritten in Blood. It is not affiliated with Meld or GNOME.", .Fill, .Hug, text)
+                v.text_box("copyright", "Copyright © 2026 Raul Pino, and the authors of Meld for the parts that come from it.", .Fill, .Hug, text)
+                v.text_box("licence", "This is free software: you can share and change it under the GNU General Public License, version 2 or later. It comes with ABSOLUTELY NO WARRANTY. The licence is in the file COPYING, which comes with the program.", .Fill, .Hug, text)
                 v.row("link", ui.Box { w: .Fill }) { mut v =>
                     v.spacer("left", .Fill, .Fixed { pt: 1.0 })
                     ui.kit.button(mut v, "website", meld.cli.WEBSITE.replace("https://", ""), ui.kit.ButtonStyle { size: .Sm }, p.kit, .Do(.Website))

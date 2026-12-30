@@ -235,7 +235,8 @@ brew install p1nox/tap/bloody-meld
 ```
 
 1. **Tag a version and attach built programs** for macOS on Apple silicon and Linux on ARM and Intel/AMD,
-   made by the automatic builds.
+   made by the automatic builds. Put `COPYING` and `packaging/licenses` in each download, and link to the source of
+   that version next to it: the GPL asks for both.
 2. **Create our own tap**, a repository named `homebrew-tap` with one formula that downloads those
    programs. Building from source isn't practical there, because Blood itself isn't in Homebrew's main
    list.

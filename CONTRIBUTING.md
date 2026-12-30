@@ -47,10 +47,16 @@ When you fix a bug, add a test that fails without the fix. Anything that saves, 
 
 ## What came from Meld
 
-The rules for three-way merging in `chunks.blood` are ported from Meld's `matchers/diffutil.py` and `matchers/merge.py`. The
-arguments, the colours, the keys, and the filters you start with follow Meld too. The rest is written from scratch.
+The rules for three-way merging in `chunks.blood` are ported from Meld's `matchers/diffutil.py` and `matchers/merge.py`.
+Scrolling the panes together, in `chunks.blood` and `filediff.blood`, is ported from its `filediff.py` and `misc.py`. The filters
+you start with are copied from Meld, and the arguments, the colours and the keys follow it. The rest is written from scratch.
 
 When you aren't sure how something should work, see what [Meld](https://gitlab.gnome.org/GNOME/meld) does. If we do it
 differently on purpose, say so in the [checklist](docs/parity.md#what-we-do-differently).
 
 Like Meld, this is under the [GPL, version 2 or later](COPYING), and so is what you contribute.
+If you port more of Meld, copy the copyright lines of the file it comes from. Its `meld/vc` folder has a licence of its own (BSD),
+which has to be copied too.
+
+Built programs contain parts of Blood, so its licences are in `packaging/licenses/blood`, and `make install` and `make app` include
+them. When you move to a newer Blood, copy them again from `~/.blood/toolchains/<version>`.

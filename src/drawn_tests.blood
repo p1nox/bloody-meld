@@ -50,6 +50,14 @@ test "the list of changed files says what happened to each" {
     }
 }
 
+test "About says whose it is, the licence, and that there is no warranty" {
+    provide { std.sys.Host } {
+        let r = rig([])
+        r.send(.Do(.About))
+        for part in ["Copyright © 2026 Raul Pino", "authors of Meld", "GNU General Public License", "NO WARRANTY", "not affiliated"] { assert !row(r, part).is_empty() }
+    }
+}
+
 test "menus show what is on, and the shortcuts" {
     provide { std.sys.Host } {
         let r = rig([])

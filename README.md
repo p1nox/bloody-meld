@@ -213,8 +213,12 @@ explain the icon and interface choices, and the [plan](docs/plan.md) has what co
 
 ## Licence
 
+Copyright © 2026 Raul Pino, and the Meld authors for the parts ported from Meld.
+
 GPL version 2 or later, like Meld, whose design, colours and merge rules this program follows. See
-[COPYING](COPYING).
+[COPYING](COPYING). Parts of Blood are included under [their own licences](packaging/licenses/blood).
+
+Bloody Meld is not affiliated with Meld or GNOME.
 
 The Meld icon above is by the GNOME Design Team
 ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)), and the Blood icon comes from
