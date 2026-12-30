@@ -42,3 +42,16 @@ test "check: a file that is gone, or that is only one side's" {
     let yours = Stages { path: "f", ids: ["b", "", "t"] }
     assert says(decided(yours, "", false)).contains("their changes") && says(decided(yours, "t", true)).contains("We deleted")
 }
+
+test "check flags blank lines touching either edge of a conflict" {
+    let whole = "header\n\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\n\nfooter\n".split("\n")
+    let ours = "header\n\nours\n\nfooter\n".split("\n")
+    let theirs = "header\n\ntheirs\n\nfooter\n".split("\n")
+    for space in ["", "\n", "\n\n"] {
+        let result = "header\n${space}ours\ntheirs\n${space}footer\n".split("\n")
+        let found = look("f", whole, ours, theirs, result)
+        if space == "\n" { assert found.is_empty() }
+        else { assert [f.what.clone() for f in found] == ["outside", "outside"] }
+    }
+    assert look("f", whole, ours, theirs, "header\n\nours\n\ntheirs\n\nfooter\n".split("\n")).is_empty()
+}

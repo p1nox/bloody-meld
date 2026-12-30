@@ -69,7 +69,12 @@ the same folder. For a file with one name, Bloody Meld writes and syncs the copy
 can interrupt that write. Look for the complete new text in a folder whose name starts with
 `bloody-meld-recovery` beside the file. If the write fails, the error message gives the path to the copy.
 
-**“Replace the previous result?”** Reopening a recent merge starts from the original inputs.
+**A recent merge opens without merging again.** Before repeating an in-place merge, Bloody Meld
+checks the middle file against the original ancestor. If it has changed, or the history entry predates
+this check, the window shows the current middle file. To merge again, open the original inputs
+with `--auto-merge`. Use `--output` to keep the ancestor for future merges.
+
+**“Replace the previous result?”** Reopening a recent merge with a separate output starts from the original inputs.
 To inspect the previous result, cancel and choose Reload. To keep both versions, cancel and save
 the new merge under a different name.
 

@@ -302,3 +302,18 @@ test "commit uses the current index after an external git add" {
         assert std.text.from_utf8_lossy(git(dir, ["show", "HEAD:sub/in"])?) == "A\n"
     }
 }
+
+test "a hidden staged submodule outside the folder still needs confirmation" {
+    provide { std.sys.Host } {
+        let dir = repo("gitlink")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        sh(dir, "mkdir sub && echo a >sub/in && git add . && git commit -qm first")?
+        sh(dir, "git update-index --add --cacheinfo 160000,$$(git rev-parse HEAD),outside && git commit -qm second")?
+        sh(dir, "git update-index --cacheinfo 160000,$$(git rev-parse HEAD),outside && echo b >sub/in && git add sub/in && git config diff.ignoreSubmodules all")?
+        let r = meld.app.rig(["$dir/sub"])
+        r.held.app.set_note(0, "inside only")
+        r.send(.Do(.Commit))
+        assert r.held.app.modal is .Confirm { act: .Commit { outside }, title: _, body: _, yes: _, other: _ } && outside == ["outside"]
+        assert std.text.from_utf8_lossy(git(dir, ["show", "HEAD:sub/in"])?) == "a\n"
+    }
+}

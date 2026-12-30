@@ -71,7 +71,8 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - [x] Tabs, dark and light, text size, the same command line
 - [x] Preferences, kept between runs, and the size of the window
 - [x] Follow the system when it changes between light and dark
-- [x] Recent comparisons keep the input paths, automatic merge mode and output path. Older entries keep their paths.
+- [x] Recent comparisons keep the input paths, automatic merge mode and output path. An in-place merge
+  repeats only if the middle file still matches the original ancestor.
 - [x] `--newtab` opens in the window that is already there
 - [x] Open a saved `.meldcmp` comparison, including an automatic three-way merge
 - [x] A list of keyboard shortcuts, and About, which is also in the menu bar on a Mac

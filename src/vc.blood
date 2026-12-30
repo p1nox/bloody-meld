@@ -204,7 +204,7 @@ priv fn Vc.read(vc: Vc) -> Vec<Item> needs { std.sys.Fs, std.sys.Process } fails
     let items: Vec<Item> = []
     match vc.system {
         .Git => {
-            let args: Vec<str> = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+            let args: Vec<str> = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"]
             if vc.show.ignored { args.push("--ignored=matching") }
             items = parse(git(r, args)?)
             let modes = try { std.text.from_utf8_lossy(git(r, ["-c", "core.quotePath=false", "diff", "HEAD", "--summary"])?) } catch { Failed { why: _ } => "" }
@@ -614,10 +614,12 @@ pub fn Vc.compare(vc: Vc, item: u64) -> meld.filediff.FileDiff needs { std.sys.F
     let here = meld.filediff.Pane.load(std.path.join(vc.root, it.path))
     if it.kind is .Conflict {
         if vc.sides(it.path) is .Some(both) {
-            if vc.system is .Git { vc.premerge(it.path, mut here) }
+            let size = if vc.system is .Git { meld.markers.size(vc.root, it.path) } else { 7 }
+            if vc.system is .Git { vc.premerge(it.path, size, mut here) }
             let (ours, theirs) = both.clone()
             let f = meld.filediff.FileDiff.new(if vc.show.local_first { [move ours, move here, move theirs] } else { [move theirs, move here, move ours] })
             f.from_git = true
+            f.marker_size = size
             f.resolves = .Some((vc.root.clone(), it.path.clone()))
             return f
         }
@@ -651,10 +653,8 @@ pub fn Vc.having(vc: Vc, paths: Vec<str>) -> Vec<u64> { [i for i in 0..vc.items.
 
 /// Replaces conflict markers with the version both sides started from, so the middle pane starts
 /// as a clean file. Only for a file that is still as Git left it: anything else was worked on.
-priv fn Vc.premerge(vc: Vc, path: str, mut here: meld.filediff.Pane) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let marked = false
-    for l in here.text.lines { if l.starts_with("<<<<<<< ") { marked = true } }
-    if !marked { return }
+priv fn Vc.premerge(vc: Vc, path: str, size: u64, mut here: meld.filediff.Pane) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if !(here.text.lines.any { l => meld.markers.width(l, '<', size) == size }) { return }
     let dir = std.r#test.TempDir.with_prefix("bloody-meld") catch { _ => return }
     defer dir.close_quiet()
     let files: Vec<str> = []
@@ -668,36 +668,36 @@ priv fn Vc.premerge(vc: Vc, path: str, mut here: meld.filediff.Pane) needs { std
     // The exit code is the number of conflicts, or more than 127 when it failed.
     let merged: Option<Vec<str>> = .None
     let untouched = false
-    let now = bare(here.text.lines)
+    let now = bare(here.text.lines, size)
     // The ways Git may have been told to write conflicts. An older one doesn't know the last.
     for style in ["", "--diff3", "--zdiff3"] {
-        let args: Vec<str> = ["merge-file", "-p"]
+        let args: Vec<str> = ["merge-file", "-p", "--marker-size=$size"]
         if !style.is_empty() { args.push(style.clone()) }
         args.append_cloned(files)
         let ran = run("git", vc.root, args) catch { Failed { why: _ } => return }
         if ran.code > 127 { continue }
         let .Some(text) = meld.buffer.decode(ran.out) else { return }
-        if bare(text.lines) == now { untouched = true }
-        if style == "--diff3" { merged = .Some(base_of(text.lines)) }
+        if bare(text.lines, size) == now { untouched = true }
+        if style == "--diff3" { merged = .Some(base_of(text.lines, size)) }
     }
     if untouched && merged is .Some(lines) { here.text.lines = lines.clone() }
 }
 
 /// Lines without the names Git puts after conflict markers.
-priv fn bare(lines: [str]) -> Vec<str> {
-    [if l.starts_with("<<<<<<< ") || l.starts_with("||||||| ") || l.starts_with(">>>>>>> ") { l[0..7].clone() } else { l.clone() } for l in lines]
+priv fn bare(lines: [str], size: u64) -> Vec<str> {
+    [if meld.markers.label(l, size) { l[0..size].clone() } else { l.clone() } for l in lines]
 }
 
 /// What a file merged with `--diff3` holds outside its conflicts, and the common version inside.
-priv fn base_of(lines: [str]) -> Vec<str> {
+priv fn base_of(lines: [str], size: u64 = 7) -> Vec<str> {
     let out: Vec<str> = []
     // 0 outside a conflict, 1 in our side, 2 in the common version, 3 in their side.
     let part: u64 = 0
     for l in lines {
-        if part == 0 && l.starts_with("<<<<<<< ") { part = 1 }
-        else if part == 1 && l.starts_with("||||||| ") { part = 2 }
-        else if part == 2 && l == "=======" { part = 3 }
-        else if part == 3 && l.starts_with(">>>>>>> ") { part = 0 }
+        if part == 0 && meld.markers.width(l, '<', size) == size { part = 1 }
+        else if part == 1 && meld.markers.width(l, '|', size) == size { part = 2 }
+        else if part == 2 && meld.markers.width(l, '=', size) == size { part = 3 }
+        else if part == 3 && meld.markers.width(l, '>', size) == size { part = 0 }
         else if part == 0 || part == 2 { out.push(l.clone()) }
     }
     out
@@ -749,6 +749,15 @@ pub fn Vc.apply(mut vc: Vc, verb: Verb, items: [u64]) needs { std.sys.Fs, std.sy
             .Unstage => it.staged
         }
         if !fits { continue }
+        if verb is .Resolve && vc.system is .Git {
+            let path = std.path.join(vc.root, it.path)
+            if (try std.sys.Fs.lstat(path)).ok() is .Some(info) && info.kind is .File &&
+                (try std.sys.Fs.read(path)).ok() is .Some(bytes) && meld.buffer.decode(bytes) is .Some(text) &&
+                meld.markers.has(text.lines, meld.markers.size(vc.root, it.path)) {
+                vc.message = "Remove the conflict markers in ${it.path} before marking it as resolved"
+                return
+            }
+        }
         // Taken out of the repository but still here, perhaps with changes: that copy stays.
         if verb is .Revert && vc.system is .Git && it.kind is .Deleted && it.staged && has(vc.root, it.path) {
             kept = true
@@ -800,7 +809,8 @@ pub fn Vc.trash(mut vc: Vc, items: [u64]) needs { std.sys.Fs, std.sys.Process } 
 /// folder boundary counts even if only its old path was outside.
 pub fn Vc.staged_outside(vc: Vc) -> Vec<str> needs { std.sys.Process } fails { Failed } {
     if !(vc.system is .Git) || vc.sub.is_empty() { return [] }
-    let names = git(vc.root, ["diff", "--cached", "--name-only", "--no-renames", "-z", "--"])?
+    // Git commits staged gitlinks even when diff.ignoreSubmodules hides them.
+    let names = git(vc.root, ["diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "--"])?
     [p.clone() for p in std.text.from_utf8_lossy(names).split("\0") if !p.is_empty() && p != vc.sub && !p.starts_with("${vc.sub}/")]
 }
 

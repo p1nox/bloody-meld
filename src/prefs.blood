@@ -245,6 +245,8 @@ pub struct Recent {
     pub paths: Vec<str>
     pub merge: bool = false
     pub output: str = ""
+    /// Original middle file, before an in-place merge could replace it.
+    pub ancestor: Option<u64> = .None
 }
 
 priv fn read_recent(text: str) -> Vec<Recent> {
@@ -264,7 +266,10 @@ pub fn recent() -> Vec<Recent> needs { std.sys.Env, std.sys.Fs } {
 pub fn remember(item: Recent) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
     let all: Vec<Recent> = [item.clone()]
-    for r in recent() { if r != item && all.len() < RECENT { all.push(r.clone()) } }
+    for r in recent() {
+        if r.paths == item.paths && r.merge == item.merge && r.output == item.output { continue }
+        if all.len() < RECENT { all.push(r.clone()) }
+    }
     keep(dir, "recent.json", std.json.encode(all))
 }
 
@@ -351,4 +356,5 @@ test "recent comparisons preserve merge options and accept old path lists" {
     assert old == [Recent { paths: ["/a", "/b", "/c"] }]
     let both: Vec<Recent> = [Recent { paths: old[0].paths.clone(), merge: true, output: "/out" }, old[0].clone()]
     assert read_recent(std.json.encode(both)) == both
+    assert read_recent("[{\"paths\":[\"/a\",\"/b\",\"/c\"],\"merge\":true,\"output\":\"/out\"}]") == [both[0].clone()]
 }

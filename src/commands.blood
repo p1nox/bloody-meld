@@ -419,7 +419,7 @@ pub fn App.run(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Recent { ix } => {
             if ix >= a.recent.len() { return }
             let item = a.recent[ix].clone()
-            if a.open(item.paths, item.merge, item.output, true) {
+            if a.open(item.paths, item.merge, item.output, true, item.ancestor) {
                 cmds.focus(a.focus_id())
             }
         }

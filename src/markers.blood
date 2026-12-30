@@ -1,0 +1,30 @@
+/// Git may use a different conflict-marker-size for each path.
+namespace meld.markers
+
+pub fn size(root: str, path: str) -> u64 needs { std.sys.Process } {
+    let raw = meld.vc.git(root, ["check-attr", "-z", "conflict-marker-size", "--", path.clone()]) catch { _ => return 7 }
+    let fields = std.text.from_utf8_lossy(raw).split("\0")
+    if fields.len() < 3 { return 7 }
+    let n = fields[2].parse_u64() ?? 0
+    if n > 0 { n } else { 7 }
+}
+
+/// The run before a Git label. Recognise longer markers even outside a
+/// repository, but don't treat ordinary short runs as markers without an attribute.
+pub fn width(line: str, ch: u8, size: u64) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == ch { n += 1 }
+    if n == 0 || (n != size && !(size == 7 && n > 7)) { return 0 }
+    if ch == '=' {
+        if line.trim_end().len() == n { return n }
+    } else if n < line.len() && line.byte(n) == ' ' { return n }
+    0
+}
+
+pub fn label(line: str, size: u64) -> bool {
+    width(line, '<', size) > 0 || width(line, '|', size) > 0 || width(line, '>', size) > 0
+}
+
+pub fn has(lines: [str], size: u64) -> bool {
+    lines.any { l => label(l, size) || l.starts_with("(??)") }
+}

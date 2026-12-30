@@ -76,8 +76,9 @@ bloody-meld --auto-merge mine.txt base.txt theirs.txt    # start with everything
 Automatic merging marks unresolved lines with `(??)`. Use the arrows between the panes to push a change into
 the middle, or type there to combine changes. Add `--output result.txt` to save to a separate file.
 Automatic merging includes changes to blank lines and the final newline even when **Ignore blank lines**
-hides them. Recent comparisons remember the merge mode and the output path. Reopening a merge
-runs it again from the inputs. If a separate output already exists, saving asks before replacing it.
+hides them. Recent comparisons remember the merge mode and the output path. If an in-place
+merge changed the middle file, reopening shows the saved result. If a separate output already
+exists, saving asks before replacing it.
 
 ### Version control
 
@@ -86,6 +87,9 @@ bloody-meld .    # what changed in this working copy
 ```
 
 Open a file to compare it with the last commit. A file in conflict opens as a three-way merge.
+Bloody Meld reads Git's `conflict-marker-size` attribute for each conflicted path.
+Before a commit from a subfolder, it checks for staged changes outside that folder, including
+submodule revisions that Git's display settings hide.
 
 **Be careful with a repository that came as an archive or a copied folder.** Its own Git settings can name programs to run, and
 Git runs them as soon as you open that folder or a file in it, or use `conflicts` or `check` there, as it does for

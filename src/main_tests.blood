@@ -254,3 +254,44 @@ test "replacing a side with binary data cannot hide automatic markers when savin
         assert std.sys.Fs.read_text("$dir/copy")? == "(??)base\n"
     }
 }
+
+test "Recent never merges over an in-place result, including on a second reopen" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        std.sys.write_text("/left", "X\nb\nc\n")?
+        std.sys.write_text("/middle", "a\nb\nc\n")?
+        std.sys.write_text("/right", "a\nb\nY\n")?
+        let a = start(meld.cli.parse(["--auto-merge", "/left", "/middle", "/right"])?, meld.prefs.Prefs {}, true)
+        let result = "X\nb\nY\n"
+        assert std.text.join(a.tabs[a.cur].file.panes[1].text.lines, "\n") == result
+        std.sys.write_text("/middle", result)?
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        for _ in 0..2u64 {
+            a.recent = meld.prefs.recent()
+            assert a.recent.len() == 1 && a.recent[0].ancestor is .Some(_)
+            a.on(.Do(.Recent { ix: 0 }), mut cmds)
+            a.tabs[a.cur].file.merge_all()
+            assert !a.tabs[a.cur].file.modified() && a.save_tab()
+            assert std.text.join(a.tabs[a.cur].file.panes[1].text.lines, "\n") == result
+            assert std.sys.Fs.read_text("/middle")? == result
+        }
+    }
+}
+
+test "older Recent entries never assume an in-place result is the ancestor" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/a", "X\nb\nc\n")?
+        std.sys.write_text("$dir/b", "a\nb\nc\n")?
+        std.sys.write_text("$dir/c", "a\nb\nY\n")?
+        let a = start(meld.cli.parse(["--auto-merge", "$dir/a", "$dir/b", "$dir/c"])?, meld.prefs.Prefs {}, false)
+        assert a.save_tab() && std.sys.Fs.read_text("$dir/b")? == "X\nb\nY\n"
+        let cmds = ui.Cmds.new<meld.app.Msg>()
+        for output in ["", "$dir/b", "$dir/./b"] {
+            a.recent = [meld.prefs.Recent { paths: ["$dir/a", "$dir/b", "$dir/c"], merge: true, output: output.clone() }]
+            a.on(.Do(.Recent { ix: 0 }), mut cmds)
+            assert !a.tabs[a.cur].file.modified() && a.save_tab()
+            assert std.sys.Fs.read_text("$dir/b")? == "X\nb\nY\n"
+        }
+    }
+}

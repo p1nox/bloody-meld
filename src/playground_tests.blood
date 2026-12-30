@@ -430,3 +430,52 @@ test "check reports line ending changes and a missing newline at a final conflic
         assert !meld.conflicts.check(dir)?.ok
     }
 }
+
+test "custom Git marker sizes are respected by the editor, resolution and both reports" {
+    provide { std.sys.Host } {
+        for size in [5u64, 12] {
+            let dir = small()?
+            defer { let _ = try std.sys.Fs.remove_tree(dir) }
+            std.sys.write_text("$dir/.gitattributes", "f conflict-marker-size=$size\n")?
+            assert git(dir, "Ana", ["merge", "main"])?.code == 1
+            let original = std.sys.Fs.read_text("$dir/f")?
+            let vc = meld.vc.Vc.open(dir, meld.prefs.Git {})?
+            let items = vc.having(["f"])
+            assert vc.compare(items[0]).panes[1].text.lines[1] == "2"
+            vc.apply(.Resolve, items)
+            assert !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+            // An edit outside the conflict prevents the clean ancestor preview.
+            std.sys.write_text("$dir/f", "edited $original")?
+            let r = meld.app.rig(["$dir/f"])
+            r.held.app.tabs[0].file.focus = 1
+            r.held.app.tabs[0].file.go_to_line(0)
+            r.held.app.tabs[0].file.insert("x")
+            assert !r.held.app.save(1, false)
+            r.send(.Submit)
+            assert !r.held.app.tabs[0].file.modified() && !r.held.app.tabs[0].file.can_resolve()
+            r.press(.CloseTab)
+            assert r.held.app.modal is .None && !git(dir, "Ana", ["ls-files", "-u"])?.out.is_empty()
+            must(dir, "Ana", ["add", "f"])?
+            let report = meld.conflicts.report(dir, "")?
+            assert report.resolved == 0 && report.conflicts.len() == 1
+            assert one(report, "f#1").lines == .Some([2, 6]) && one(report, "f#1").base == .Some("2")
+            assert meld.conflicts.check(dir)?.findings[0].what == "markers"
+        }
+    }
+}
+
+test "check includes a staged gitlink hidden by diff.ignoreSubmodules" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        must(dir, "Ana", ["config", "diff.ignoreSubmodules", "all"])?
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        std.sys.write_text("$dir/f", "1\nzwei\ntwo\n3\n4\n5\n6\n7\n8\n")?
+        must(dir, "Ana", ["add", "f"])?
+        assert meld.conflicts.check(dir)?.ok
+        let id = std.text.from_utf8_lossy(git(dir, "Ana", ["rev-parse", "HEAD"])?.out).trim().clone()
+        must(dir, "Ana", ["update-index", "--add", "--cacheinfo", "160000,$id,extra"])?
+        let check = meld.conflicts.check(dir)?
+        assert !check.ok && check.findings.any { f => f.file == "extra" && f.what == "outside" }
+    }
+}
