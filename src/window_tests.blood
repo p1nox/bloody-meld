@@ -307,3 +307,28 @@ test "a folder comparison opens files, and copying over one asks first" {
         assert r.held.app.tabs[0].dir.nodes[0].state is .Same
     }
 }
+
+test "copying through a link that leaves the folder asks, and says where it goes" {
+    provide { std.sys.Host } {
+        let dir = std.sys.Fs.resolve(fresh()?)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for f in ["a/x", "b", "out"] { std.sys.Fs.make_dir_all("$dir/$f")? }
+        std.sys.write_text("$dir/a/x/f", "one\n")?
+        assert meld.dirdiff.run("ln", ["-s", "../out", "$dir/b/x"]) == ""
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.held.app.tabs[0].dir.toggle_all(0, true)
+        // The file isn't there yet, so nothing would be replaced.
+        r.held.app.select(1, 0, .One)
+        r.press(.PushRight)
+        assert r.held.app.modal is .Confirm { act: .Transfer { nodes: _, from: 0, to: 1 }, title: _, body, yes: _, other: _ } && body.contains("$dir/out/f")
+        assert !std.sys.Fs.exists("$dir/out/f")?
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/out/f")? == "one\n"
+        // Now it is there: one question for both.
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.held.app.select(1, 0, .One)
+        r.press(.PushRight)
+        assert r.held.app.modal is .Confirm { act: _, title, body, yes: _, other: _ } && title.starts_with("Replace") && body.contains("writes to $dir/out/f")
+    }
+}

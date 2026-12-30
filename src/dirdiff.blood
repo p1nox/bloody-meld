@@ -584,6 +584,48 @@ pub fn DirDiff.replaces(d: DirDiff, node: u64, to: u64) -> bool needs { std.sys.
     d.nodes[node].sides[to] is .Some(_) || (try std.sys.Fs.lstat(d.path_of(node, to))).ok() is .Some(_)
 }
 
+/// Where copying a row to side `to` would write outside that folder, because of a link in it. `.None`
+/// when everything stays inside.
+// shortcut: passes over names that aren't valid UTF-8, look at the bytes if std can list folders that way
+pub fn DirDiff.leaves(d: DirDiff, node: u64, from: u64, to: u64) -> Option<str> needs { std.sys.Fs } {
+    let root = (try std.sys.Fs.resolve(d.roots[to])).ok()?
+    let inside = if root.ends_with("/") { root.clone() } else { "$root/" }
+    let top = d.path_of(node, from)
+    let todo: Vec<(str, str)> = [(top.clone(), d.path_of(node, to))]
+    while (try todo.pop()).ok() is .Some((src, dst)) {
+        let folder = (try follow(src)).ok().map { move s => s.kind is .Dir } ?? false
+        // A link is copied as a link, and takes the place of one that is there.
+        let link = (try std.sys.Fs.lstat(src)).ok().map { move s => s.kind is .Symlink } ?? false
+        if link && src != top { continue }
+        let real = lands(dst, link && !folder)
+        if real != root && !real.starts_with(inside) { return .Some(real) }
+        if !folder { continue }
+        // What can't be read can't be copied either.
+        let listing = std.sys.Fs.list_lossless(src) catch { _ => continue }
+        for e in listing.entries {
+            let there = std.path.join(dst, e.name)
+            if (try std.sys.Fs.lstat(there)).ok() is .Some(_) { todo.push((std.path.join(src, e.name), there)) }
+        }
+    }
+    .None
+}
+
+/// The place a path really is, also when its end isn't there yet. `itself` is for a link at the end
+/// that isn't followed.
+priv fn lands(path: str, itself: bool) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    let rest = ""
+    let skip = itself
+    loop {
+        if !skip && (try std.sys.Fs.resolve(at)).ok() is .Some(real) { return if rest.is_empty() { real } else { std.path.join(real, rest) } }
+        skip = false
+        let (.Some(up), .Some(name)) = ((try std.path.parent(at)).ok(), (try std.path.file_name(at)).ok()) else { return path.clone() }
+        if up == at { return path.clone() }
+        rest = if rest.is_empty() { name.clone() } else { std.path.join(name, rest) }
+        at = up.clone()
+    }
+}
+
 /// Copies rows over what is there. Files only the other side has stay. Stops at the first problem.
 pub fn DirDiff.transfer(mut d: DirDiff, nodes: [u64], from: u64, to: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let problem = ""

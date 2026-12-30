@@ -109,6 +109,7 @@ What Meld does, taken from its source, and what Bloody Meld does today.
 - **Encodings** other than UTF-8, UTF-16 and Latin-1 are converted by the `iconv` program.
 - **“Open in another program” never runs a file on a Mac.** Without a program in Preferences, pictures open as usual,
   folders and apps are shown in the Finder, and everything else goes to the text editor.
+- **Copying through a link** that leads out of a compared folder asks first, and says where the files go.
 - **Archives** open with the `tar` and `unzip` programs, and are read-only.
 - **Colour schemes** are Usual, GitHub, Solarized and Monokai. Some colours are lighter or darker than in the
   originals, so that code stays readable on every kind of change.

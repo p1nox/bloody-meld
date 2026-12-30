@@ -773,13 +773,20 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
                 return
             }
             let over = [i for i in nodes if a.tabs[t].dir.replaces(i, to)]
+            let away: Option<str> = .None
+            for i in nodes { if away is .None { away = a.tabs[t].dir.leaves(i, side, to) } }
+            let out = if away is .Some(real) { "A link leads out of this folder, so this writes to $real." } else { "" }
+            if over.is_empty() && !out.is_empty() {
+                a.modal = .Confirm { act: .Transfer { nodes: move nodes, from: side, to }, title: "Copy to another folder?", yes: "Copy", other: "", body: move out }
+                return
+            }
             if !over.is_empty() {
                 let what = if over.len() == 1 { a.tabs[t].dir.path_of(over[0], to) } else { "${over.len()} files and folders" }
                 let hidden = false
                 for f in a.tabs[t].dir.names { if f.on { for i in over { if a.tabs[t].dir.is_dir(i) { hidden = true } } } }
                 a.modal = .Confirm {
                     act: .Transfer { nodes: move nodes, from: side, to }, title: "Replace what is there?", yes: "Replace", other: ""
-                    body: "Copying replaces $what${if over.len() == 1 && !a.tabs[t].dir.is_dir(over[0]) { "" } else { ", and files of the same name inside folders" }}.${if hidden { " Files that the name filters leave out are copied too." } else { "" }}"
+                    body: "Copying replaces $what${if over.len() == 1 && !a.tabs[t].dir.is_dir(over[0]) { "" } else { ", and files of the same name inside folders" }}.${if hidden { " Files that the name filters leave out are copied too." } else { "" }}${if out.is_empty() { "" } else { " $out" }}"
                 }
                 return
             }

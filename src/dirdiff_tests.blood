@@ -147,6 +147,59 @@ test "a link planted next to the target isn't written through" {
     }
 }
 
+test "a copy that leaves the folder through a link is noticed" {
+    provide { std.sys.Host } {
+        let top = fresh("leaves")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        for f in ["a/in/f", "a/new/f", "a/onto", "a/deep/er/f", "a/safe/f", "a/same", "b/deep/er/k", "b/safe/f", "b/kept", "out/f", "out/k"] { write("$top/$f", "1")? }
+        for (to, at) in [("../out", "b/in"), ("../out/f", "b/onto"), ("../../../out/f", "b/deep/er/f"), ("kept", "b/same"), ("f", "a/link"), ("../out/k", "b/link")] {
+            assert run("ln", ["-s", to.clone(), "$top/$at"]) == ""
+        }
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        finish(mut d)
+        let said = ["${d.nodes[i].path}:${(d.leaves(i, 0, 1) ?? "").replace(top, "")}" for i in 1..d.nodes.len() if d.nodes[i].sides[0] is .Some(_)]
+        said.sort()
+        // A link is copied as a link, in place of the one that is there.
+        assert said == ["deep/er/f:/out/f", "deep/er:/out/f", "deep:/out/f", "in/f:/out/f", "in:/out", "link:", "new/f:", "new:", "onto:/out/f", "safe/f:", "safe:", "same:"]
+    }
+}
+
+test "a copy or a move to the trash that failed is never called done" {
+    provide { std.sys.Host } {
+        let top = fresh("failed")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        // A folder can't take the place of a file. `cp` says so with code 1, as `unzip` does for a mere warning.
+        write("$top/a/in/x/f", "1")?
+        write("$top/b/in/x", "1")?
+        let d = DirDiff.new(["$top/a", "$top/b"])
+        d.rescan()
+        finish(mut d)
+        d.transfer([n for n in 0..d.nodes.len() if d.nodes[n].path == "in"], 0, 1)
+        assert d.message.starts_with("Couldn't copy: ") && std.sys.Fs.read_text("$top/b/in/x")? == "1"
+        assert run("sh", ["-c", "exit 1"]) != "" && to_trash("$top/nothing") != ""
+    }
+}
+
+test "binary files that differ aren't the same, with text filters or without" {
+    provide { std.sys.Host } {
+        let top = fresh("binary")?
+        defer { let _ = try std.sys.Fs.remove_tree(top) }
+        for s in ["a", "b"] { std.sys.Fs.make_dir_all("$top/$s")? }
+        for (name, a, b) in [("both", [0u8, 1u8], [0u8, 2u8]), ("left", [0u8, 1u8], [65u8, 65u8]), ("right", [65u8, 65u8], [0u8, 1u8]), ("same", [0u8, 1u8], [0u8, 1u8])] {
+            std.sys.Fs.write("$top/a/$name", a.to_vec())?
+            std.sys.Fs.write("$top/b/$name", b.to_vec())?
+        }
+        for filter in [false, true] {
+            let d = DirDiff.new(["$top/a", "$top/b"])
+            d.rules.filter_text = filter
+            d.rescan()
+            finish(mut d)
+            assert seen(d) == "both:Modified left:Modified right:Modified same:Same"
+        }
+    }
+}
+
 test "folders that can't be read aren't called the same, and new files show without their folder" {
     provide { std.sys.Host } {
         let top = fresh("unread")?
