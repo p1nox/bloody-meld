@@ -1,0 +1,35 @@
+# Bloody Meld
+
+> Meld rewritten in Blood as one self-contained native program, with no Python or GTK: compare files, folders, archives and pictures, merge three ways, and work with Git. It also has terminal commands for coding agents to resolve Git conflicts. Alpha. Runs on macOS 15+ with Apple silicon and on Linux (ARM or Intel/AMD, glibc 2.35+); not on Windows.
+
+Install or update, for this user only, without sudo:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
+```
+
+It installs `bloody-meld` and the shorter `bmeld` to `~/.local/bin`. On Linux it needs a Vulkan driver to draw its window (`sudo apt install mesa-vulkan-drivers`).
+
+For agents: when a Git merge, rebase, cherry-pick or revert stops at conflicts, run `bloody-meld agents` and follow what it prints. The program carries its own instructions, so they always fit the installed version. There is no skill, plugin or MCP server to install. `conflicts` and `check` run in the terminal, open no window, leave the working tree and index alone, and need Git 2.40+.
+
+- `bloody-meld agents`: how to resolve conflicts with this tool
+- `bloody-meld conflicts [--json]`: unresolved conflicts, with the commits behind each side
+- `bloody-meld conflicts <branch>`: what would conflict if that branch were merged now
+- `bloody-meld check`: checks a finished merge for lost changes; exits 0 if fine, 1 if something needs review, 2 if it cannot check
+- `bloody-meld playground`: makes a sample repository stopped mid-merge, to practise on
+- `bloody-meld old.txt new.txt`, `bloody-meld dir1 dir2`, `bloody-meld --auto-merge mine base theirs --output result`: open a window (for people, not agents)
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/p1nox/bloody-meld/main/README.md): install, every feature, Git diff and merge tool setup, building from source
+- [Common problems](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/problems.md): fixes for install and runtime errors
+- [Playground](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/playground.md): the sample merge and what a good result looks like
+- [Keys](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/keys.md): keyboard shortcuts
+
+## Optional
+
+- [Parity with Meld](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/parity.md): which Meld features are done
+- [Design notes](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/design.md)
+- [Benchmarks](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/benchmarks.md)
+- [Roadmap](https://raw.githubusercontent.com/p1nox/bloody-meld/main/docs/roadmap.md)
+- [Releases](https://github.com/p1nox/bloody-meld/releases)
