@@ -1,0 +1,65 @@
+/* The colours are the app's (src/theme.blood). Red means a conflict there, so links and buttons are blue. */
+:root {
+  --bg: #ffffff; --text: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f3f4f6;
+  --link: #215da5; --button: #215da5; --button-text: #ffffff;
+  --insert: #d0ffa3; --replace: #bdddff; --conflict: #ffa5a3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16171a; --text: #e6e7ea; --muted: #a3a8b0; --line: #34373d; --code: #23252a;
+    --link: #65b2ff; --button: #2f6fb5; --button-text: #ffffff;
+    --insert: #123806; --replace: #003266; --conflict: #7a2a28;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main, footer { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
+a { color: var(--link); }
+img { max-width: 100%; height: auto; display: block; }
+code, .command { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+
+header { text-align: center; padding: 3rem 0 1rem; }
+header img { margin: 0 auto; }
+h1 { font-size: 2.6rem; margin: 0.5rem 0; }
+h2 { font-size: 1.6rem; margin: 3rem 0 1rem; }
+h3 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+.lead { font-size: 1.2rem; color: var(--muted); max-width: 42rem; margin: 0 auto; }
+
+.command {
+  display: flex; gap: 0.75rem; align-items: center;
+  background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 0.75rem 0.75rem 1rem;
+}
+.command code { flex: 1; background: none; padding: 0; overflow-x: auto; white-space: nowrap; }
+button {
+  font: inherit; font-size: 0.85rem; cursor: pointer; border: 0; border-radius: 6px; padding: 0.4rem 0.9rem;
+  background: var(--button); color: var(--button-text);
+}
+button:focus-visible, a:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+
+figure { margin: 2.5rem 0 0; }
+figure img, section > picture img { border-radius: 8px; border: 1px solid var(--line); }
+figcaption { color: var(--muted); text-align: center; margin-top: 0.5rem; }
+
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 0 2rem; }
+.columns ul { padding-left: 1.2rem; margin-top: 0; }
+.columns li { margin-bottom: 0.4rem; }
+
+/* The words say what each colour means, so it reads without colour too. */
+.legend span { padding: 0.05em 0.35em; border-radius: 4px; color: var(--text); }
+.legend .insert { background: var(--insert); }
+.legend .replace { background: var(--replace); }
+.legend .conflict { background: var(--conflict); }
+
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
+td { white-space: nowrap; }
+thead th { color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+
+.links { padding-left: 1.2rem; }
+footer { color: var(--muted); font-size: 0.9rem; padding-top: 2rem; padding-bottom: 3rem; margin-top: 3rem; border-top: 1px solid var(--line); }

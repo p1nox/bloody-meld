@@ -11,7 +11,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
 | [4. Documentation](#4-documentation) | Done | Nothing |
 | [5. Release it](#5-release-it) | Done | Nothing. Run the benchmark again before announcing it |
-| [6. A website](#6-a-website) | Not started | Everything; step 5 is done, so it can start |
+| [6. A website](#6-a-website) | Done | Turning on GitHub Pages, which needs the owner |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
 ## Where we are
@@ -278,13 +278,18 @@ and Linux on Intel/AMD with `make dist`, and publishes them with `SHA256SUMS.txt
 
 ## 6. A website
 
-A small site on GitHub Pages, kept in this repository, for people who haven't heard of Bloody Meld.
+Done: one page in [site/](../site/index.html) for people who haven't heard of Bloody Meld, at
+`p1nox.github.io/bloody-meld`. It has what it does, the install command, the animation, a screenshot in the
+visitor's theme, the benchmark, and links to the documentation.
 
-- One page: what it does, a screenshot of a merge, how to install it with the script, and links to the
-  documentation. It follows the [design notes](design.md), with Cinder as the icon.
-- Keep it in a `site/` folder, apart from `docs/`, and have GitHub publish it on every change to `main`.
-- It would be at `p1nox.github.io/bloody-meld`. This needs step 5 first: the page needs an
-  install command that works.
+- It is plain HTML and CSS, with no build step: `make site` puts it together with its pictures in `build/site`, and
+  [a workflow](../.github/workflows/site.yml) publishes that on every change to `main`.
+- It follows the [design notes](design.md): Cinder as the icon, blue links and buttons because red means a conflict,
+  the colours of changes with words that say what each means, both themes, and a still picture for visitors who ask
+  for less motion.
+- Left, for the owner: in the repository's settings, under Pages, set the source to "GitHub Actions". Then link
+  to the site from the README and the repository's About box.
+- When the benchmark is measured again, change its numbers on the page too.
 
 ## 7. Windows
 

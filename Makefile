@@ -8,7 +8,7 @@ WGPU ?= /usr/local/lib
 bloody-meld: package.blood package.lock $(wildcard src/*.blood native/*)
 	blood build -o bloody-meld
 
-.PHONY: check check-linux animation install app dist dist-linux bench clean
+.PHONY: check check-linux animation install app dist dist-linux bench site clean
 check: bloody-meld
 	blood check
 	blood test --skip-tag bench
@@ -85,6 +85,18 @@ bench: dist
 	swiftc -O -parse-as-library -o build/bench/timer tests/bench/timer.swift
 	# Keeps the screen on: a locked screen can't be recorded.
 	caffeinate -d python3 -u tests/bench/bench.py "$(DIST)" "$(MELD)"
+
+# The website, in build/site. GitHub publishes it on every change to main (.github/workflows/site.yml).
+site:
+	rm -rf build/site
+	mkdir -p build/site/images
+	cp site/index.html site/style.css build/site/
+	cp docs/images/resolve.gif docs/images/resolve.png docs/images/merge-light.png docs/images/merge-dark.png \
+		docs/images/social-preview.png packaging/bloody-meld.png assets/logos/cinder-8bit.svg build/site/images/
+	# Every file the page names is there.
+	for f in $$(grep -o -E '(src|srcset|href)="[^":#]+"' site/index.html | cut -d'"' -f2); do \
+		test -e "build/site/$$f" || { echo "site: $$f is missing"; exit 1; }; done
+	@echo "open build/site/index.html"
 
 clean:
 	rm -rf build bloody-meld

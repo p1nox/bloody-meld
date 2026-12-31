@@ -1,6 +1,6 @@
 #!/bin/bash
 # Records the animation in the README: a conflict in the playground, resolved with the keys. It runs in the
-# container of `make check-linux`: make animation. The pictures and resolve.gif go to build/linux.
+# container of `make check-linux`: make animation. The pictures, resolve.gif and resolve.png go to build/linux.
 set -e
 mkdir /work && cd /src && cp -r COPYING Makefile assets native package.blood package.lock packaging src tests /work/
 cd /work && make bloody-meld > /dev/null
@@ -32,6 +32,8 @@ xdotool type --delay 150 '}'; sleep 0.2; frame 2
 step Return 1; step Return 6
 step ctrl+s 10
 convert -delay 25 -loop 0 "$out/frames/*.png" -layers Optimize "$out/resolve.gif"
+# The last picture, for the website's visitors who ask for less motion.
+cp "$out/frames/$(ls "$out/frames" | tail -1)" "$out/resolve.png"
 # Both functions, and as many braces closed as opened.
 grep -q run_out belt.cpp && grep -q pick_up belt.cpp && [ "$(tr -cd '{' < belt.cpp | wc -c)" = "$(tr -cd '}' < belt.cpp | wc -c)" ]
 echo "made $out/resolve.gif from $n pictures"

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloody Meld: a fast diff and merge tool</title>
+  <meta name="description" content="Meld rewritten in Blood as one self-contained native program. Compare files and folders, merge three ways, and let your coding agent resolve conflicts.">
+  <meta property="og:title" content="Bloody Meld">
+  <meta property="og:description" content="Meld rewritten in Blood as one self-contained native program, for you and your coding agent.">
+  <meta property="og:image" content="https://p1nox.github.io/bloody-meld/images/social-preview.png">
+  <meta property="og:url" content="https://p1nox.github.io/bloody-meld/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="images/cinder-8bit.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="images/bloody-meld.png" width="128" height="128" alt="">
+    <h1>Bloody Meld</h1>
+    <p class="lead">Meld rewritten in Blood as one self-contained native program, with no Python or GTK.
+      Compare files and folders, merge three ways, and let your coding agent resolve conflicts.</p>
+  </header>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <p>On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:</p>
+    <div class="command">
+      <code id="command">curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh</code>
+      <button type="button" id="copy" aria-live="polite" hidden>Copy</button>
+    </div>
+    <p>It installs <code>bloody-meld</code> and the shorter <code>bmeld</code> to <code>~/.local/bin</code>, without
+      sudo. Run it again to update. It is an alpha: keep your work in version control. You can also download a build
+      from the <a href="https://github.com/p1nox/bloody-meld/releases">releases page</a>.</p>
+  </section>
+
+  <figure>
+    <picture>
+      <source srcset="images/resolve.png" media="(prefers-reduced-motion: reduce)">
+      <img src="images/resolve.gif" width="1100" height="620" alt="Resolving a conflict in Bloody Meld: both sides added a function in the same place. The function from the left goes into the result, the one from the right goes below it, the brace they shared is typed in, and the file is saved.">
+    </picture>
+    <figcaption>Both sides added a function in the same place. Take one, then the other, and save.</figcaption>
+  </figure>
+
+  <section aria-labelledby="features">
+    <h2 id="features">What it does</h2>
+    <div class="columns">
+      <div>
+        <h3>For you, in a window</h3>
+        <ul>
+          <li><strong>Compare files</strong>, two or three side by side. Edit them in place, and push changes across with a click.</li>
+          <li><strong>Compare folders, archives and pictures</strong>, and copy files between folders.</li>
+          <li><strong>Merge three ways.</strong> Changes that don't conflict can merge by themselves; conflicts wait for you.</li>
+          <li><strong>See what changed in Git</strong>, and stage, commit, revert, pull and push. Mercurial, Subversion, Bazaar, Darcs and CVS work too.</li>
+          <li><strong>Plug it into Git</strong> as its diff and merge tool.</li>
+          <li><strong>Keep your keys.</strong> The shortcuts are Meld's, or close to them.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>For you and your coding agent, in a terminal</h3>
+        <ul>
+          <li><strong>Let an agent resolve conflicts</strong> with one line to paste.</li>
+          <li><strong>Nothing else to install.</strong> No skills, plugins or servers: the commands and the instructions for agents are in the program.</li>
+          <li><strong>See why each side changed.</strong> Every conflict comes with the commits behind it, as text or JSON.</li>
+          <li><strong>See conflicts before you merge</strong>, without touching a file.</li>
+          <li><strong>Check a finished merge</strong> for changes that were lost, and lines that come from neither side.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="legend">In a comparison,
+      <span class="insert">green is a change on one side</span>,
+      <span class="replace">blue is a replacement</span>, and
+      <span class="conflict">red is a conflict</span>.</p>
+    <picture>
+      <source srcset="images/merge-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="images/merge-light.png" width="2480" height="1280" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
+    </picture>
+  </section>
+
+  <section aria-labelledby="speed">
+    <h2 id="speed">How fast it is</h2>
+    <p>Against Meld for Mac 3.22.3 on an Apple M2 Pro with 16 GB, from starting the program to a finished comparison
+      on the screen. The median of 5 runs.</p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th scope="col">Test</th><th scope="col">Bloody Meld</th><th scope="col">Meld</th><th scope="col">Memory, Bloody Meld</th><th scope="col">Memory, Meld</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Small file, 1,000 lines</th><td>0.49 s</td><td>5.03 s</td><td>65 MB</td><td>105 MB</td></tr>
+          <tr><th scope="row">Rewrite, 20,000 lines, 40% changed</th><td>0.48 s</td><td>5.99 s</td><td>73 MB</td><td>136 MB</td></tr>
+          <tr><th scope="row">Large file, 100,000 lines</th><td>0.25 s</td><td>24.80 s</td><td>76 MB</td><td>188 MB</td></tr>
+          <tr><th scope="row">Folders, 5,000 files</th><td>0.70 s</td><td>4.60 s</td><td>86 MB</td><td>82 MB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The app is 5.1 MB, against Meld's 141 MB. See <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/benchmarks.md#results">how it was measured</a>.</p>
+  </section>
+
+  <section aria-labelledby="more">
+    <h2 id="more">Read more</h2>
+    <ul class="links">
+      <li><a href="https://github.com/p1nox/bloody-meld#readme">How to use it</a>, in a window and with an agent</li>
+      <li><a href="https://github.com/p1nox/bloody-meld/blob/main/docs/playground.md">Practise on a sample</a>, without risking your own work</li>
+      <li><a href="https://github.com/p1nox/bloody-meld/blob/main/docs/keys.md">The keys</a></li>
+      <li><a href="https://github.com/p1nox/bloody-meld/releases">Releases</a> and <a href="https://github.com/p1nox/bloody-meld/blob/main/CHANGELOG.md">what changed</a></li>
+      <li><a href="https://github.com/p1nox/bloody-meld">The source code</a></li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <p>Bloody Meld is free software under the <a href="https://github.com/p1nox/bloody-meld/blob/main/COPYING">GNU GPL, version 2 or later</a>.
+    It is based on <a href="https://gitlab.gnome.org/GNOME/meld">Meld</a> and written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+</footer>
+<script>
+  // Without a clipboard, the button stays hidden and the command can still be selected.
+  const copy = document.getElementById("copy");
+  if (navigator.clipboard) {
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(document.getElementById("command").textContent);
+      copy.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+    });
+  }
+</script>
+</body>
+</html>
