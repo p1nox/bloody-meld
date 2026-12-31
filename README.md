@@ -219,7 +219,7 @@ paths.
 
 I'm a fan of the original project, and that's why I've been fighting to have [Meld on my Mac since 2013](https://gist.github.com/p1nox/6102015). You can see all the fixes and tweaks of the past [13+ years](https://gist.github.com/p1nox/6102015/revisions) in the gist's history. Meld has been my favorite merge tool since the beginning, and I'm grateful to the people who kept bringing it to Mac. A special shout-out to [@dehesselle](https://gitlab.com/dehesselle) for maintaining the [macOS version of Meld](https://gitlab.com/dehesselle/meld_macos).
 
-In these times of "code gen abundance", and AI providers promotions every now and then, I had the idea of rewriting it in Blood, because why not, even if [Tampon](https://x.com/thekitze/status/2137107194650698108) is on the way? 😂. Why the aesthetics? ["Blood is the key!"](https://youtu.be/0SSYzl9fXOQ?t=155) + [Eternal Conflict](https://diablo.fandom.com/wiki/Eternal_Conflict) = [Diablo](https://en.wikipedia.org/wiki/Diablo_(series)) and [Meld](https://meldmerge.org) circle is complete 👹🩸🔀.
+In these times of "code gen abundance" and occasional promotions from AI providers, I had the idea of rewriting it in Blood. Because why not, even if [Tampon](https://x.com/thekitze/status/2137107194650698108) is on the way? 😂. Why the aesthetics? ["Blood is the key!"](https://youtu.be/0SSYzl9fXOQ?t=155) + [Eternal Conflict](https://diablo.fandom.com/wiki/Eternal_Conflict) = [Diablo](https://en.wikipedia.org/wiki/Diablo_(series)) and [Meld](https://meldmerge.org/), the circle is complete 👹🩸🔀.
 
 ## Not here yet
 
