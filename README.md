@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/merge-dark.png" width="900" alt="A three-way merge in Bloody Meld, in the dark theme. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
+  <img src="docs/images/resolve.gif" width="825" alt="Resolving a conflict in Bloody Meld: both sides added a function in the same place. The function from the left goes into the result, the one from the right goes below it, the brace they shared is typed in, and the file is saved.">
 </p>
 
 <p align="center">
@@ -28,10 +28,6 @@
 This is an alpha, version 0.0.1. Expect rough edges, and keep your work in version control. To try it,
 [install it](#install) and [practise on a sample](#practise-on-a-sample).
 
-<p align="center">
-  <img src="docs/images/resolve.gif" width="825" alt="Resolving a conflict in Bloody Meld: both sides added a function in the same place. The function from the left goes into the result, the one from the right goes below it, the brace they shared is typed in, and the file is saved.">
-</p>
-
 ## Install
 
 On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:
@@ -40,8 +36,7 @@ On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:
 curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
 ```
 
-It downloads the latest release, checks it against the release's checksums, and installs it for you alone in
-`~/.local/bin`, as `bloody-meld` and the shorter `bmeld`. Run it again to update. On Linux it needs glibc 2.35 or
+It installs to `~/.local/bin`, as `bloody-meld` and the shorter `bmeld`. Run it again to update. On Linux it needs glibc 2.35 or
 newer (Ubuntu 22.04, Debian 12 and later) and a Vulkan driver, and it says so when one is missing. To remove it,
 delete `~/.local/bin/bloody-meld`, `~/.local/bin/bmeld` and `~/.local/share/bloody-meld`, and on Linux also
 `bloody-meld.desktop` in `~/.local/share/applications` and `bloody-meld.png` in `~/.local/share/icons/hicolor/256x256/apps`.
