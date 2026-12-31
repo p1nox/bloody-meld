@@ -26,8 +26,6 @@ remembering a maximised window. The last two need Blood's window library first.
 - **`bloody-meld review`** opens the merge with the agent's answers in the middle and its reasons next to them. The
   person accepts, edits or rejects each one, and an agent that isn't sure can leave a conflict with a question.
   I found nothing like this in other tools.
-- **`bloody-meld mcp`**, the same commands over MCP (Blood has an `mcp` package). Last, as agents can already run
-  commands.
 - **A case for `check`:** one side changes a function and the other adds a call to it, as in `necromancer.cpp` in the
   [playground](playground.md). Git merges that without a conflict, and `check` doesn't notice it yet.
 
@@ -69,20 +67,8 @@ same merge.
   deliberately damaged files and archives.
 - The security review of 29 December 2026 didn't cover most of the window code, or Blood's libraries.
 
-## Homebrew
+## Later
 
-- **Our own tap**, a `homebrew-tap` repository with one formula that downloads the built programs. Building from source
-  isn't practical, because Blood isn't in Homebrew.
-- **On Linux**, the formula can depend on Homebrew's `wgpu-native` (it has 29.0.1.1, the version tested), and the
-  program must then look in Homebrew's folder too.
-- **For the macOS app**, a cask, which needs a signed and notarised app.
-- **Homebrew's main list** has [rules](https://docs.brew.sh/Package-Acceptance-Policy): at least 30 days old with 75
-  stars, 30 forks or 30 watchers (225, 90 or 90 when the owner submits it), and Blood would need to be there first.
-
-## Decisions needed
-
-- **The icon on a Mac.** Recent macOS puts Cinder on a light grey tile, as with every icon that doesn't fill its rounded
-  square. Keep that, or make a Mac version with its own dark background.
-- **The app for the Dock.** Should `install.sh` also install `Bloody Meld.app` on a Mac? It installs the command only.
-- **An Apple Developer account**, needed only for an app downloaded in a browser or with a Homebrew cask. The install
-  script doesn't need it.
+- **`Bloody Meld.app` on a Mac.** `install.sh` installs the command only. That already works as `git mergetool` and shows
+  Cinder and the name `bloody-meld`. The app would add Launchpad, Spotlight and the Dock, but needs the release and
+  `install.sh` to include it. Add it when someone asks to start it without a terminal.
