@@ -10,20 +10,22 @@
   <meta property="og:image" content="https://p1nox.github.io/bloody-meld/images/social-preview.png">
   <meta property="og:url" content="https://p1nox.github.io/bloody-meld/">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0b0a">
   <link rel="icon" href="images/cinder-8bit.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
-  <header>
-    <img src="images/bloody-meld.png" width="128" height="128" alt="">
+  <header class="hero">
+    <img class="sigil" src="images/bloody-meld.png" width="160" height="160" alt="">
     <h1>Bloody Meld</h1>
-    <p class="lead">Meld rewritten in Blood as one self-contained native program, with no Python or GTK.
-      Compare files and folders, merge three ways, and let your coding agent resolve conflicts.</p>
+    <p class="lead">Meld, reforged in Blood: one self-contained native program, with no Python or GTK.
+      Compare files and folders, merge three ways, and let your coding agent settle the conflicts.</p>
   </header>
 
-  <section aria-labelledby="install">
+  <section class="panel" aria-labelledby="install">
     <h2 id="install">Install</h2>
     <p>On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:</p>
     <div class="command">
@@ -35,7 +37,7 @@
       from the <a href="https://github.com/p1nox/bloody-meld/releases">releases page</a>.</p>
   </section>
 
-  <figure>
+  <figure class="framed">
     <picture>
       <source srcset="images/resolve.png" media="(prefers-reduced-motion: reduce)">
       <img src="images/resolve.gif" width="1100" height="620" alt="Resolving a conflict in Bloody Meld: both sides added a function in the same place. The function from the left goes into the result, the one from the right goes below it, the brace they shared is typed in, and the file is saved.">
@@ -45,8 +47,8 @@
 
   <section aria-labelledby="features">
     <h2 id="features">What it does</h2>
-    <div class="columns">
-      <div>
+    <div class="items">
+      <div class="item">
         <h3>For you, in a window</h3>
         <ul>
           <li><strong>Compare files</strong>, two or three side by side. Edit them in place, and push changes across with a click.</li>
@@ -57,7 +59,7 @@
           <li><strong>Keep your keys.</strong> The shortcuts are Meld's, or close to them.</li>
         </ul>
       </div>
-      <div>
+      <div class="item">
         <h3>For you and your coding agent, in a terminal</h3>
         <ul>
           <li><strong>Let an agent resolve conflicts</strong> with one line to paste.</li>
@@ -72,13 +74,12 @@
       <span class="insert">green is a change on one side</span>,
       <span class="replace">blue is a replacement</span>, and
       <span class="conflict">red is a conflict</span>.</p>
-    <picture>
-      <source srcset="images/merge-dark.png" media="(prefers-color-scheme: dark)">
-      <img src="images/merge-light.png" width="2480" height="1280" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
-    </picture>
+    <div class="framed">
+      <img src="images/merge-dark.png" width="2480" height="1280" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
+    </div>
   </section>
 
-  <section aria-labelledby="speed">
+  <section class="panel" aria-labelledby="speed">
     <h2 id="speed">How fast it is</h2>
     <p>Against Meld for Mac 3.22.3 on an Apple M2 Pro with 16 GB, from starting the program to a finished comparison
       on the screen. The median of 5 runs.</p>
@@ -88,10 +89,10 @@
           <tr><th scope="col">Test</th><th scope="col">Bloody Meld</th><th scope="col">Meld</th><th scope="col">Memory, Bloody Meld</th><th scope="col">Memory, Meld</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Small file, 1,000 lines</th><td>0.49 s</td><td>5.03 s</td><td>65 MB</td><td>105 MB</td></tr>
-          <tr><th scope="row">Rewrite, 20,000 lines, 40% changed</th><td>0.48 s</td><td>5.99 s</td><td>73 MB</td><td>136 MB</td></tr>
-          <tr><th scope="row">Large file, 100,000 lines</th><td>0.25 s</td><td>24.80 s</td><td>76 MB</td><td>188 MB</td></tr>
-          <tr><th scope="row">Folders, 5,000 files</th><td>0.70 s</td><td>4.60 s</td><td>86 MB</td><td>82 MB</td></tr>
+          <tr><th scope="row">Small file, 1,000 lines</th><td class="ours">0.49 s</td><td>5.03 s</td><td class="ours">65 MB</td><td>105 MB</td></tr>
+          <tr><th scope="row">Rewrite, 20,000 lines, 40% changed</th><td class="ours">0.48 s</td><td>5.99 s</td><td class="ours">73 MB</td><td>136 MB</td></tr>
+          <tr><th scope="row">Large file, 100,000 lines</th><td class="ours">0.25 s</td><td>24.80 s</td><td class="ours">76 MB</td><td>188 MB</td></tr>
+          <tr><th scope="row">Folders, 5,000 files</th><td class="ours">0.70 s</td><td>4.60 s</td><td class="ours">86 MB</td><td>82 MB</td></tr>
         </tbody>
       </table>
     </div>
@@ -111,7 +112,8 @@
 </main>
 <footer>
   <p>Bloody Meld is free software under the <a href="https://github.com/p1nox/bloody-meld/blob/main/COPYING">GNU GPL, version 2 or later</a>.
-    It is based on <a href="https://gitlab.gnome.org/GNOME/meld">Meld</a> and written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+    It is based on <a href="https://gitlab.gnome.org/GNOME/meld">Meld</a> and written in <a href="https://github.com/anomalyco/blood">Blood</a>.
+    The headings are set in Cinzel, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
 </footer>
 <script>
   // Without a clipboard, the button stays hidden and the command can still be selected.

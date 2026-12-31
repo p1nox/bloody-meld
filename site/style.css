@@ -1,65 +1,120 @@
-/* The colours are the app's (src/theme.blood). Red means a conflict there, so links and buttons are blue. */
+/* Dark fantasy, in Cinder's crimson and charcoal: stone, bronze frames and gold headings. Red stays for the logo's
+   glow and for conflicts, as in the app (docs/design.md), so links and buttons are gold and bronze. */
+@font-face { font-family: "Cinzel"; src: url("fonts/Cinzel.ttf") format("truetype"); font-weight: 400 900; font-display: swap; }
+
 :root {
-  --bg: #ffffff; --text: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f3f4f6;
-  --link: #215da5; --button: #215da5; --button-text: #ffffff;
-  --insert: #d0ffa3; --replace: #bdddff; --conflict: #ffa5a3;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16171a; --text: #e6e7ea; --muted: #a3a8b0; --line: #34373d; --code: #23252a;
-    --link: #65b2ff; --button: #2f6fb5; --button-text: #ffffff;
-    --insert: #123806; --replace: #003266; --conflict: #7a2a28;
-  }
+  --void: #0c0b0a; --stone: #171412; --rim: #3a2f22; --bronze: #8a6a3b; --bronze-hi: #c9a45c;
+  --gold: #e0c27a; --text: #dcd2c2; --ash: #a0968a; --magic: #9aa6ff; --glow: rgba(170, 18, 18, 0.55);
+  --insert: #123806; --replace: #003266; --conflict: #7a2a28;
+  /* Grain for the stone, drawn here rather than taken from anywhere. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.45 0 0 0 0 0.4 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
 body {
-  margin: 0; background: var(--bg); color: var(--text);
-  font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  margin: 0; color: var(--text);
+  background:
+    radial-gradient(ellipse 70rem 34rem at 50% -6rem, rgba(120, 12, 12, 0.32), transparent 70%),
+    radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.75) 100%),
+    var(--grain), var(--void);
+  background-repeat: no-repeat, no-repeat, repeat;
+  min-height: 100vh;
+  font: 18px/1.6 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
-main, footer { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
-a { color: var(--link); }
+main, footer { max-width: 62rem; margin: 0 auto; padding: 0 1.25rem; }
+a { color: var(--gold); text-decoration-color: rgba(224, 194, 122, 0.45); text-underline-offset: 0.15em; }
+a:hover { color: #f3dca0; }
 img { max-width: 100%; height: auto; display: block; }
-code, .command { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
-code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+code, .command { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
+code { background: rgba(0, 0, 0, 0.45); border: 1px solid #2c2620; padding: 0.05em 0.35em; border-radius: 3px; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 
-header { text-align: center; padding: 3rem 0 1rem; }
-header img { margin: 0 auto; }
-h1 { font-size: 2.6rem; margin: 0.5rem 0; }
-h2 { font-size: 1.6rem; margin: 3rem 0 1rem; }
-h3 { font-size: 1.1rem; margin: 0 0 0.5rem; }
-.lead { font-size: 1.2rem; color: var(--muted); max-width: 42rem; margin: 0 auto; }
+/* The title, carved in gold, under Cinder's glow. */
+.hero { text-align: center; padding: 3.5rem 0 1.5rem; }
+.sigil { margin: 0 auto; filter: drop-shadow(0 0 28px var(--glow)) drop-shadow(0 6px 10px rgba(0, 0, 0, 0.9)); }
+h1, h2, h3, button, thead th { font-family: "Cinzel", "Trajan Pro", Georgia, serif; }
+h1 {
+  font-size: clamp(2.6rem, 8vw, 4.8rem); font-weight: 900; letter-spacing: 0.06em; margin: 0.6rem 0 0.4rem;
+  background: linear-gradient(#f6e3a8 10%, #c9a45c 55%, #7d5a26 95%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 2px 0 #000) drop-shadow(0 0 18px rgba(0, 0, 0, 0.9));
+}
+.lead { font-size: 1.2rem; color: var(--ash); max-width: 44rem; margin: 0 auto; font-style: italic; }
+
+/* Headings between two bronze lines, with a stud in the middle of each. */
+h2 {
+  display: flex; align-items: center; gap: 1rem; margin: 3.5rem 0 1.25rem;
+  font-size: 1.55rem; font-weight: 700; letter-spacing: 0.08em; color: var(--gold); text-shadow: 0 2px 0 #000;
+}
+h2::before, h2::after {
+  content: ""; flex: 1; height: 7px;
+  background:
+    linear-gradient(45deg, transparent 45%, var(--bronze-hi) 45% 55%, transparent 55%) center / 7px 7px no-repeat,
+    linear-gradient(var(--bronze), var(--bronze)) center / 100% 1px no-repeat;
+}
+h2::before { mask: linear-gradient(to right, transparent, #000 60%); }
+h2::after { mask: linear-gradient(to left, transparent, #000 60%); }
+h3 { font-size: 1.15rem; font-weight: 700; color: var(--gold); text-align: center; letter-spacing: 0.04em; margin: 0 0 0.9rem; }
+
+/* A stone slab in a bronze frame. */
+.panel, .framed {
+  position: relative; background: linear-gradient(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.25)), var(--grain), var(--stone);
+  border: 2px solid var(--rim); border-radius: 3px;
+  box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000, inset 0 0 0 4px rgba(138, 106, 59, 0.28), inset 0 0 50px rgba(0, 0, 0, 0.7), 0 14px 40px rgba(0, 0, 0, 0.65);
+}
+.panel { padding: 0.5rem 2rem 1.5rem; margin-top: 3rem; }
+.panel h2 { margin-top: 1.25rem; }
+@media (max-width: 40rem) {
+  .panel { padding: 0.25rem 1rem 1rem; } .item { padding: 1rem 1rem 0.4rem; }
+  table { font-size: 0.8rem; } tbody th { min-width: 8rem; }
+}
+.panel::before, .panel::after {
+  content: ""; position: absolute; top: -7px; width: 12px; height: 12px; transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--bronze-hi), #5a4222); border: 1px solid #000;
+}
+.panel::before { left: -7px; }
+.panel::after { right: -7px; }
+.framed { padding: 8px; margin: 2.5rem 0 0; }
+.framed img { border: 1px solid #000; }
+figcaption { color: var(--ash); text-align: center; font-style: italic; margin: 0.6rem 0 0.2rem; }
 
 .command {
-  display: flex; gap: 0.75rem; align-items: center;
-  background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 0.75rem 0.75rem 1rem;
+  display: flex; gap: 0.75rem; align-items: center; padding: 0.7rem 0.7rem 0.7rem 1rem;
+  background: rgba(0, 0, 0, 0.55); border: 1px solid #000; box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(201, 164, 92, 0.18);
 }
-.command code { flex: 1; background: none; padding: 0; overflow-x: auto; white-space: nowrap; }
+.command code { flex: 1; min-width: 0; background: none; border: 0; padding: 0; overflow-x: auto; white-space: nowrap; color: #efe6d6; }
 button {
-  font: inherit; font-size: 0.85rem; cursor: pointer; border: 0; border-radius: 6px; padding: 0.4rem 0.9rem;
-  background: var(--button); color: var(--button-text);
+  font-size: 0.85rem; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; padding: 0.45rem 1.1rem; border-radius: 2px;
+  color: #1a1208; background: linear-gradient(#e6c98a, #a9813f 55%, #7a5a26);
+  border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.6), 0 0 0 1px rgba(201, 164, 92, 0.35);
 }
-button:focus-visible, a:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+button:hover { background: linear-gradient(#f2d9a0, #b88d48 55%, #86632a); }
+button:active { transform: translateY(1px); }
 
-figure { margin: 2.5rem 0 0; }
-figure img, section > picture img { border-radius: 8px; border: 1px solid var(--line); }
-figcaption { color: var(--muted); text-align: center; margin-top: 0.5rem; }
-
-.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 0 2rem; }
-.columns ul { padding-left: 1.2rem; margin-top: 0; }
-.columns li { margin-bottom: 0.4rem; }
+/* The features, as two tooltips from a loot drop: the name in gold, what it does in blue. */
+.items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1.5rem; }
+.item {
+  padding: 1.1rem 1.4rem 0.6rem; background: rgba(8, 8, 12, 0.9);
+  border: 1px solid #4b4538; box-shadow: 0 0 0 1px #000, 0 10px 30px rgba(0, 0, 0, 0.7);
+}
+.item ul { list-style: none; padding: 0; margin: 0; }
+.item li { margin-bottom: 0.7rem; color: var(--text); }
+.item strong { color: var(--magic); font-weight: 600; }
 
 /* The words say what each colour means, so it reads without colour too. */
-.legend span { padding: 0.05em 0.35em; border-radius: 4px; color: var(--text); }
+.legend { margin-top: 2rem; }
+.legend span { padding: 0.05em 0.4em; border-radius: 3px; color: #f1ece4; }
 .legend .insert { background: var(--insert); }
 .legend .replace { background: var(--replace); }
 .legend .conflict { background: var(--conflict); }
 
 .table { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
-td { white-space: nowrap; }
-thead th { color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.55rem 0.8rem; border-bottom: 1px solid rgba(138, 106, 59, 0.3); }
+td { white-space: nowrap; color: var(--ash); }
+td.ours { color: #f1ece4; font-weight: 600; }
+tbody th { font-weight: 400; }
+thead th { color: var(--gold); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; border-bottom: 1px solid var(--bronze); }
 
 .links { padding-left: 1.2rem; }
-footer { color: var(--muted); font-size: 0.9rem; padding-top: 2rem; padding-bottom: 3rem; margin-top: 3rem; border-top: 1px solid var(--line); }
+.links li::marker { color: var(--bronze-hi); }
+footer { color: var(--ash); font-size: 0.9rem; margin-top: 4rem; padding-top: 1.5rem; padding-bottom: 3rem; border-top: 1px solid var(--rim); }

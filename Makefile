@@ -90,8 +90,8 @@ bench: dist
 site:
 	rm -rf build/site
 	mkdir -p build/site/images
-	cp site/index.html site/style.css build/site/
-	cp docs/images/resolve.gif docs/images/resolve.png docs/images/merge-light.png docs/images/merge-dark.png \
+	cp -R site/index.html site/style.css site/fonts build/site/
+	cp docs/images/resolve.gif docs/images/resolve.png docs/images/merge-dark.png \
 		docs/images/social-preview.png packaging/bloody-meld.png assets/logos/cinder-8bit.svg build/site/images/
 	# Every file the page names is there.
 	for f in $$(grep -o -E '(src|srcset|href)="[^":#]+"' site/index.html | cut -d'"' -f2); do \

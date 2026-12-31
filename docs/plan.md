@@ -11,7 +11,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
 | [4. Documentation](#4-documentation) | Done | Nothing |
 | [5. Release it](#5-release-it) | Done | Nothing. Run the benchmark again before announcing it |
-| [6. A website](#6-a-website) | Done | Turning on GitHub Pages, which needs the owner |
+| [6. A website](#6-a-website) | Done | Nothing |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
 ## Where we are
@@ -280,15 +280,11 @@ and Linux on Intel/AMD with `make dist`, and publishes them with `SHA256SUMS.txt
 
 Done: one page in [site/](../site/index.html) for people who haven't heard of Bloody Meld, at
 `p1nox.github.io/bloody-meld`. It has what it does, the install command, the animation, a screenshot in the
-visitor's theme, the benchmark, and links to the documentation.
+dark theme, the benchmark, and links to the documentation.
 
 - It is plain HTML and CSS, with no build step: `make site` puts it together with its pictures in `build/site`, and
   [a workflow](../.github/workflows/site.yml) publishes that on every change to `main`.
-- It follows the [design notes](design.md): Cinder as the icon, blue links and buttons because red means a conflict,
-  the colours of changes with words that say what each means, both themes, and a still picture for visitors who ask
-  for less motion.
-- Left, for the owner: in the repository's settings, under Pages, set the source to "GitHub Actions". Then link
-  to the site from the README and the repository's About box.
+- Its look is dark fantasy, after Cinder: see [the design notes](design.md#the-website).
 - When the benchmark is measured again, change its numbers on the page too.
 
 ## 7. Windows

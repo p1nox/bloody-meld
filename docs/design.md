@@ -73,6 +73,17 @@ that. It takes at least 256 colours. If the terminal is narrower than 16 columns
 plain help. Redirected help must contain only text, with no escape sequences. Keep artwork out
 of version output, errors and data intended for scripts.
 
+## The website
+
+The [website](../site/index.html) is dark fantasy, after Cinder rather than after the app's window: dark stone,
+bronze frames, and gold headings in Cinzel, an open font that comes with the site. It has no light theme, because
+the look is a dark one. It is our own: no fonts, pictures or logos from a game.
+
+- Cinder glows red at the top. Otherwise red is only for conflicts, as in the app, so links and buttons are gold
+  and bronze, and the legend of the colours of changes uses the app's dark fills with words that say what each means.
+- The features are framed like the tooltips of loot: the name in gold, what each does in blue.
+- Nothing moves for decoration. Visitors who ask for less motion see the last picture of the animation.
+
 ## Future decisions
 
 Record the problem, the choice and the reason here when a change affects how people read
