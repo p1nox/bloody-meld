@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/p1nox/bloody-meld/actions/workflows/test.yml"><img src="https://github.com/p1nox/bloody-meld/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-  <a href="https://deepwiki.com/p1nox/bloody-meld"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+  <a href="https://deepwiki.com/p1nox/bloody-meld"><img src="https://img.shields.io/badge/DeepWiki-ask-blue" alt="Ask DeepWiki"></a>
   <a href="https://discord.gg/Y7hfXE7kh3"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&amp;logoColor=white" alt="Join the Discord"></a>
   <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL v2 or later"></a>
 </p>
