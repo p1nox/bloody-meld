@@ -139,22 +139,12 @@ priv fn find(dir: str, branch: str, done: bool) -> Merge needs { std.sys.Fs, std
     }
     // A stash or squash can leave unmerged entries without a MERGE_HEAD. In
     // that case checking the previous commit would describe a different merge.
-    if !unmerged(root)?.is_empty() { fail meld.vc.Failed { why: "Git still has unmerged files outside a supported merge, rebase, cherry-pick or revert" } }
+    if !meld.vc.unmerged(root)?.is_empty() { fail meld.vc.Failed { why: "Git still has unmerged files outside a supported merge, rebase, cherry-pick or revert" } }
     let (first, second) = (commit_of(root, "HEAD^1"), commit_of(root, "HEAD^2"))
     if done && !second.is_empty() {
         return Merge { operation: "merge", root, ours: Branch { name: "HEAD^1", commit: first }, theirs: Branch { name: "HEAD^2", commit: second }, result: head }
     }
     fail meld.vc.Failed { why: if done { "No merge is waiting here, and the last commit isn't a merge" } else { "No merge is waiting here. To see what would conflict, name a branch: bloody-meld conflicts <branch>" } }
-}
-
-/// Git separates the stage information from the path with the first tab.
-priv fn unmerged(root: str) -> Vec<str> needs { std.sys.Process } fails { meld.vc.Failed } {
-    let paths: Vec<str> = []
-    for entry in std.text.from_utf8_lossy(meld.vc.git(root, ["ls-files", "-u", "-z"])?).split("\0") {
-        if (try entry.find("\t")).ok() is .Some(tab) { paths.push(entry[tab + 1..entry.len()].clone()) }
-    }
-    paths.dedup()
-    paths
 }
 
 /// A branch at this commit, or the start of its number.
@@ -258,17 +248,18 @@ struct Hunk { at: u64, end: u64, ours: Vec<str> = [], base: Vec<str> = [], their
 struct Marked { hunks: Vec<Hunk> = [], ours: Vec<str> = [], theirs: Vec<str> = [], both: Vec<str> = [], ours_at: Vec<u64> = [], theirs_at: Vec<u64> = [] }
 
 priv fn read(lines: [str], size: u64 = 7, markers: [u64] = []) -> Marked {
+    let size = meld.markers.detected(lines, size)
     let m = Marked {}
     let i: u64 = 0
     let next: u64 = 0
     while i < lines.len {
         let end = i + 1
-        let width = meld.markers.width(lines[i], '<', size)
-        if width > 0 {
-            while end < lines.len && meld.markers.width(lines[end], '>', width) != width &&
-                meld.markers.width(lines[end], '<', width) != width { end += 1 }
+        let width = meld.markers.width(lines[i], '<')
+        if width == size {
+            while end < lines.len && meld.markers.width(lines[end], '>') != width &&
+                meld.markers.width(lines[end], '<') != width { end += 1 }
         }
-        if width == 0 || end == lines.len || meld.markers.width(lines[end], '>', width) != width {
+        if width != size || end == lines.len || meld.markers.width(lines[end], '>') != width {
             // Keep stray markers in the text used to align the two versions.
             // A one-line hunk lets places() match them alongside complete blocks.
             while next < markers.len && markers[next] < i { next += 1 }
@@ -288,8 +279,8 @@ priv fn read(lines: [str], size: u64 = 7, markers: [u64] = []) -> Marked {
         let part: u64 = 0
         for k in i + 1..end {
             let l = lines[k]
-            if part == 0 && meld.markers.width(l, '|', width) == width { part = 1 }
-            else if part < 2 && meld.markers.width(l, '=', width) == width { part = 2 }
+            if part == 0 && meld.markers.width(l, '|') == width { part = 1 }
+            else if part < 2 && meld.markers.width(l, '=') == width { part = 2 }
             else if part == 0 {
                 h.ours.push(l.clone())
                 m.ours.push(l.clone())
@@ -483,14 +474,14 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
     let m = find(dir, branch, false)?
     let (tree, files) = m.again()?
     let out = Report { operation: m.operation.clone(), root: m.root.clone(), ours: m.ours.clone(), theirs: m.theirs.clone() }
-    let waiting = if m.live { unmerged(m.root)? } else { [] }
+    let waiting = if m.live { meld.vc.unmerged(m.root)? } else { [] }
     let result = m.staged()
     let added: Vec<Related> = []
     if !files.is_empty() { for theirs in [false, true] { added.append_cloned(m.added(theirs)) } }
     for f in files {
         let (our_path, their_path) = (there(m.root, m.ours.commit, f.path, f.ids[1]), there(m.root, m.theirs.commit, f.path, f.ids[2]))
         let sides: Vec<Option<Vec<str>>> = [if id.is_empty() || f.odd { .None } else { lines_of(m.root, id) } for id in f.ids]
-        let size = meld.markers.size(m.root, f.path)
+        let size = meld.markers.size(m.root, f.path, m.live)
         let whole = if f.odd { Marked {} } else { read(lines_of(m.root, "$tree:${f.path}") ?? [], size) }
         if whole.hunks.is_empty() {
             // Deleted, renamed, a picture: it is about the whole file, and Git knows if it is decided.
@@ -512,7 +503,8 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
             let pending = waiting.contains(f.path)
             let bytes = if pending { m.now(f.path) } else { result.now(f.path) }
             let lines = if bytes is .Some(b) { text_of(b) ?? [] } else { [] }
-            now = places(whole, read(lines, size, marker_lines(lines, ours, theirs, size)))
+            let marks = meld.markers.remaining(lines, ours, theirs, size)
+            if !marks.is_empty() { now = places(whole, read(lines, size, marks)) }
             if pending && !(now.any { place => place.lines is .Some(_) }) {
                 out.pending.push(f.path.clone())
             }
@@ -605,15 +597,19 @@ priv fn telling(l: str) -> bool {
     false
 }
 
-priv fn marker_lines(lines: [str], ours: [str], theirs: [str], size: u64) -> Vec<u64> {
-    [i for i in 0..lines.len if (meld.markers.label(lines[i], size) || lines[i].starts_with("(??)")) && !holds(ours, lines[i]) && !holds(theirs, lines[i])]
+/// Whitespace on the outside of a resolution can share an edit with moved
+/// lines. Compare the two edges independently of the order of the sides.
+priv fn blanks(lines: [str], start: bool) -> Vec<str> {
+    let n: u64 = 0
+    while n < lines.len && lines[if start { n } else { lines.len - n - 1 }].trim().is_empty() { n += 1 }
+    if start { lines[0..n].to_vec() } else { lines[lines.len - n..lines.len].to_vec() }
 }
 
 /// Compares a file with the merge Git made of it. `whole` still has the markers.
 priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: [str], size: u64 = 7) -> Vec<Finding> {
     let out: Vec<Finding> = []
     let whole = read(whole_lines, size)
-    let marks = marker_lines(result, ours, theirs, size)
+    let marks = meld.markers.remaining(result, ours, theirs, size)
     if !marks.is_empty() {
         out.push(Finding { file: file.clone(), line: .Some(marks[0] + 1), what: "markers", say: "There are still conflict markers here" })
         // Nothing else can be said about a file that isn't finished.
@@ -625,14 +621,40 @@ priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: 
     for h in whole.hunks {
         let end = h.b + h.ours.len() + h.theirs.len()
         let (a0, a1) = (h.b, end)
+        // A diff can match the blank after a hunk to one before it when the
+        // sides trade places. Anchor the comparison beyond both blank runs.
+        while a0 > 0 && whole.both[a0 - 1].trim().is_empty() { a0 -= 1 }
+        while a1 < whole.both.len() && whole.both[a1].trim().is_empty() { a1 += 1 }
         for c in moved {
-            if c.a0 > end || c.a1 < h.b { continue }
+            if c.a0 > a1 || c.a1 < a0 { continue }
+            if c.a0 != c.a1 && ((c.a0 == a1 && a1 > end) || (c.a1 == a0 && a0 < h.b)) { continue }
             a0 = std.num.min<u64>(a0, c.a0)
             a1 = std.num.max<u64>(a1, c.a1)
         }
         inside.push((a0, a1))
         let (r0, r1) = (across(moved, a0), after(moved, a1))
         let now = result[r0..std.num.max<u64>(r0, r1)].to_vec()
+        // Blank lines that belong to a side can move along with it.
+        let before = whole.both[a0..a1].to_vec()
+        if blanks(before, true) != blanks(now, true) || blanks(before, false) != blanks(now, false) {
+            let reversed = whole.both[a0..h.b].to_vec()
+            reversed.append_cloned(h.theirs)
+            reversed.append_cloned(h.ours)
+            reversed.append_cloned(whole.both[end..a1].to_vec())
+            if filled(reversed) == filled(now) && filled(before) != filled(now) { before = move reversed }
+        }
+        if blanks(before, true) != blanks(now, true) {
+            out.push(Finding { file: file.clone(), line: .Some(r0 + 1), what: "outside", say: "Blank lines before the conflict changed" })
+        }
+        let old_tail = blanks(before, false)
+        let new_tail = blanks(now, false)
+        // Ignore the synthetic empty line after Git's final closing marker.
+        // format_change checks the real final newline against both inputs.
+        let synthetic = h.end + 1 == whole_lines.len && a1 == whole.both.len() && old_tail == [""] && new_tail.is_empty()
+        if !synthetic && old_tail != new_tail {
+            let line = std.num.min<u64>(r1 - new_tail.len() + 1, result.len)
+            out.push(Finding { file: file.clone(), line: .Some(line), what: "outside", say: "Blank lines after the conflict changed" })
+        }
         // The lines next to the conflict that went with it.
         let around = whole.both[a0..h.b].to_vec()
         around.append_cloned(whole.both[end..a1].to_vec())
@@ -662,19 +684,12 @@ priv fn look(file: str, whole_lines: [str], ours: [str], theirs: [str], result: 
     }
     let kept = taken(whole, ours, theirs)
     for c in moved {
+        if (inside.any { p => c.a0 >= p.0 && c.a1 <= p.1 }) { continue }
         let (was, now) = (filled(whole.both[c.a0..c.a1]), filled(result[c.b0..c.b1]))
         if was.is_empty() && now.is_empty() {
-            // The expanded ranges above absorb adjacent edits, but without()
-            // ignores blank lines. Only exempt blanks inside an actual hunk.
-            if (whole.hunks.any { h => c.a1 > h.b && c.a0 < h.b + h.ours.len() + h.theirs.len() }) { continue }
-            // Git may append a newline for the closing marker at EOF. The
-            // format check compares that newline with the actual input files.
-            if !whole.hunks.is_empty() && c.a1 == whole.both.len() && c.a0 + 1 == c.a1 &&
-                c.b0 == c.b1 && whole.both[c.a0].is_empty() && whole.hunks[whole.hunks.len() - 1].end == whole_lines.len - 1 { continue }
             out.push(Finding { file: file.clone(), line: .Some(c.b0 + 1), what: "outside", say: "Blank lines or the final newline changed outside the conflicts" })
             continue
         }
-        if (inside.any { p => c.a0 <= p.1 && c.a1 >= p.0 }) { continue }
         let from: Option<bool> = .None
         for k in kept {
             let gone = was.any { l => k.after.contains(l) && !k.before.contains(l) && fewer(result, whole.both, l) }
@@ -769,7 +784,7 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
     let m = find(dir, "", true)?
     let (tree, files) = m.again()?
     let out: Vec<Finding> = []
-    let waiting = if m.live { unmerged(m.root)? } else { [] }
+    let waiting = if m.live { meld.vc.unmerged(m.root)? } else { [] }
     let result = m.staged()
     let paths: Vec<str> = []
     for f in files {
@@ -778,7 +793,7 @@ pub fn check(dir: str) -> Check needs { std.sys.Fs, std.sys.Process } fails { me
         let bytes = if pending { m.now(f.path) } else { result.now(f.path) }
         let whole: Option<Vec<str>> = if f.odd { .None } else { lines_of(m.root, "$tree:${f.path}") }
         let found: Vec<Finding> = []
-        let size = meld.markers.size(m.root, f.path)
+        let size = meld.markers.size(m.root, f.path, m.live)
         if bytes is .Some(b) && whole is .Some(w) && !read(w, size).hunks.is_empty() && meld.buffer.decode(b) is .Some(text) {
             let ours = blob_text(m.root, f.ids[1]) ?? meld.buffer.Text.empty()
             let theirs = blob_text(m.root, f.ids[2]) ?? meld.buffer.Text.empty()

@@ -22,7 +22,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it). |
-| Tests | 190 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 197 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -203,7 +203,9 @@ Regression tests added after the 30 December review cover the following cases.
   endings, byte-order marks and the final newline in staged files.
 - Reading the current Git index for commits and conflict reports, including submodule
   revisions hidden by Git's display settings.
-- Checking blank lines on either side of a conflict and handling custom Git marker sizes.
+- Checking blank lines on either side of a conflict with the two sides kept in either order.
+- Detecting leftover dividers even when the merge changes Git's marker size. Checking the
+  entire selection before staging and protecting resolutions staged in another program.
 - Tracking partial markers alongside complete Git conflicts and keeping conflict IDs and counts
   consistent while a file awaits staging.
 - Reopening an automatic merge with its output path, protecting a result saved over the ancestor,

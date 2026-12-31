@@ -427,7 +427,7 @@ pub fn FileDiff.write(mut f: FileDiff, pane: u64, bytes: Vec<u8>, force: bool) -
     if pane == 1 && f.resolves is .Some(at) {
         f.resolution = .None
         // Reinterpreting the same bytes later cannot clear markers present at save time.
-        if target == std.path.join(at.0, at.1) && !meld.markers.has(f.panes[1].text.lines, f.marker_size) && (try std.sys.Fs.lstat(target)).ok() is .Some(info) && info.kind is .File {
+        if target == std.path.join(at.0, at.1) && !f.has_markers(f.panes[1].text.lines) && (try std.sys.Fs.lstat(target)).ok() is .Some(info) && info.kind is .File {
             f.resolution = .Some((now, info.mode))
         }
     }
@@ -443,11 +443,11 @@ pub fn FileDiff.can_resolve(f: FileDiff) -> bool needs { std.sys.Fs } {
     let p = f.panes[1]
     if p.target != std.path.join(at.0, at.1) || p.modified() || p.disk != .Some(saved) { return false }
     let info = std.sys.Fs.lstat(p.target) catch { _ => return false }
-    if !(info.kind is .File) || info.mode != mode || meld.markers.has(p.text.lines, f.marker_size) { return false }
+    if !(info.kind is .File) || info.mode != mode || f.has_markers(p.text.lines) { return false }
     let bytes = std.sys.Fs.read(p.target) catch { _ => return false }
     if hash(bytes) != saved { return false }
     // Read As can also precede the save. Check how the file reads on its own.
-    if meld.buffer.decode(bytes) is .Some(text) { return !meld.markers.has(text.lines, f.marker_size) }
+    if meld.buffer.decode(bytes) is .Some(text) { return !f.has_markers(text.lines) }
     true
 }
 
@@ -778,10 +778,14 @@ pub fn FileDiff.conflicts(f: FileDiff) -> u64 {
     n
 }
 
+priv fn FileDiff.has_markers(f: FileDiff, lines: [str]) -> bool {
+    !meld.markers.remaining(lines, f.panes[0].text.lines, f.panes[2].text.lines, f.marker_size).is_empty()
+}
+
 /// Replacing a side or changing the display filters can hide a conflict in
 /// the comparison without removing its markers from the result.
 pub fn FileDiff.needs_conflict_warning(f: FileDiff) -> bool {
-    f.conflicts() > 0 || (f.panes.len() == 3 && meld.markers.has(f.panes[1].text.lines, f.marker_size))
+    f.conflicts() > 0 || (f.panes.len() == 3 && f.has_markers(f.panes[1].text.lines))
 }
 
 /// The change the caret is in.

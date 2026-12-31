@@ -39,6 +39,11 @@ files go to a window that is already open, and the command doesn't wait.
 **`git mergetool` asks “Was the merge successful?”.** Check the output file before answering. Save the
 middle pane with Ctrl+S (⌘S) before closing the window.
 
+**Stage or Mark as resolved reports leftover markers.** Look for a divider such as `=======` on
+its own line. Its width can vary by file. Underlines already in either input can stay. If you added
+a new underline that looks like a divider, review it before staging the file directly with Git.
+If another tool staged the resolution, refresh the comparison before staging further edits.
+
 **The file looks finished but Git still lists it as unmerged.** After you remove the last marker,
 `bloody-meld conflicts --json` lists the path in `pending`. Review it, then use `git add -- path` to keep
 it or `git rm -- path` to accept a deletion.

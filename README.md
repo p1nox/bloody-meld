@@ -87,7 +87,10 @@ bloody-meld .    # what changed in this working copy
 ```
 
 Open a file to compare it with the last commit. A file in conflict opens as a three-way merge.
-Bloody Meld reads Git's `conflict-marker-size` attribute for each conflicted path.
+Stage and Mark as resolved check all selected Git conflicts before staging anything.
+They flag leftover markers, including a lone `=======` divider. Bloody Meld uses the marker width
+Git recorded in `AUTO_MERGE` when available, so a change to `conflict-marker-size` during the merge
+doesn't hide the original markers.
 Before a commit from a subfolder, it checks for staged changes outside that folder, including
 submodule revisions that Git's display settings hide.
 

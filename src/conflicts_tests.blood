@@ -47,11 +47,43 @@ test "check flags blank lines touching either edge of a conflict" {
     let whole = "header\n\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\n\nfooter\n".split("\n")
     let ours = "header\n\nours\n\nfooter\n".split("\n")
     let theirs = "header\n\ntheirs\n\nfooter\n".split("\n")
-    for space in ["", "\n", "\n\n"] {
-        let result = "header\n${space}ours\ntheirs\n${space}footer\n".split("\n")
-        let found = look("f", whole, ours, theirs, result)
-        if space == "\n" { assert found.is_empty() }
-        else { assert [f.what.clone() for f in found] == ["outside", "outside"] }
+    for body in ["ours\ntheirs", "theirs\nours", "ours\n\ntheirs", "theirs\n\nours"] {
+        for left in ["", "\n", "\n\n", " \n"] {
+            for right in ["", "\n", "\n\n", "\t\n"] {
+                let result = "header\n${left}${body}\n${right}footer\n".split("\n")
+                let found = look("f", whole, ours, theirs, result)
+                let expected = [space.clone() for space in [left.clone(), right.clone()] if space != "\n"]
+                assert found.len() == expected.len()
+                for f in found { assert f.what == "outside" }
+            }
+        }
     }
-    assert look("f", whole, ours, theirs, "header\n\nours\n\ntheirs\n\nfooter\n".split("\n")).is_empty()
+}
+
+test "check still reports edits just beyond the blank lines around a conflict" {
+    let whole = "header\n\n<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> z\n\nfooter\n".split("\n")
+    let ours = "header\n\nours\n\nfooter\n".split("\n")
+    let theirs = "header\n\ntheirs\n\nfooter\n".split("\n")
+    for body in ["ours\ntheirs", "theirs\nours"] {
+        let result = "first\n\n$body\n\nlast\n".split("\n")
+        let found = look("f", whole, ours, theirs, result)
+        assert found.len() == 2
+        assert found[0].what == "outside" && found[0].missing == "header"
+        assert found[1].what == "outside" && found[1].missing == "footer"
+    }
+}
+
+test "blank lines within a side can move with it" {
+    let whole = "header\n<<<<<<< x\n\nours\n=======\ntheirs\n\n>>>>>>> z\nfooter\n".split("\n")
+    let ours = "header\n\nours\nfooter\n".split("\n")
+    let theirs = "header\ntheirs\n\nfooter\n".split("\n")
+    let result = "header\ntheirs\n\n\nours\nfooter\n".split("\n")
+    assert look("f", whole, ours, theirs, result).is_empty()
+}
+
+test "a literal example with shorter markers is not an extra conflict" {
+    let lines = "<<<<<<< x\na\n=======\nb\n>>>>>>> y\n<<<<<<<<<<<< HEAD\nours\n============\ntheirs\n>>>>>>>>>>>> side\n".split("\n")
+    let whole = read(lines, 12)
+    assert whole.hunks.len() == 1 && whole.hunks[0].at == 5
+    assert whole.hunks[0].ours == ["ours"] && whole.hunks[0].theirs == ["theirs"]
 }

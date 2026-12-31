@@ -1,7 +1,16 @@
-/// Git may use a different conflict-marker-size for each path.
+/// Conflict markers shared by the editor, Git actions and merge reports.
 namespace meld.markers
 
-pub fn size(root: str, path: str) -> u64 needs { std.sys.Process } {
+/// Git can merge a new .gitattributes after it has already written the markers.
+/// AUTO_MERGE preserves their original width even after partial edits or git add.
+pub fn size(root: str, path: str, live: bool = true) -> u64 needs { std.sys.Process } {
+    let configured = attribute(root, path)
+    if live && (try meld.vc.git(root, ["cat-file", "blob", "AUTO_MERGE:$path"])).ok() is .Some(bytes) &&
+        meld.buffer.decode(bytes) is .Some(text) { return detected(text.lines, configured) }
+    configured
+}
+
+priv fn attribute(root: str, path: str) -> u64 needs { std.sys.Process } {
     let raw = meld.vc.git(root, ["check-attr", "-z", "conflict-marker-size", "--", path.clone()]) catch { _ => return 7 }
     let fields = std.text.from_utf8_lossy(raw).split("\0")
     if fields.len() < 3 { return 7 }
@@ -9,22 +18,81 @@ pub fn size(root: str, path: str) -> u64 needs { std.sys.Process } {
     if n > 0 { n } else { 7 }
 }
 
-/// The run before a Git label. Recognise longer markers even outside a
-/// repository, but don't treat ordinary short runs as markers without an attribute.
-pub fn width(line: str, ch: u8, size: u64) -> u64 {
+pub fn width(line: str, ch: u8) -> u64 {
     let n: u64 = 0
     while n < line.len() && line.byte(n) == ch { n += 1 }
-    if n == 0 || (n != size && !(size == 7 && n > 7)) { return 0 }
+    if n == 0 { return 0 }
     if ch == '=' {
         if line.trim_end().len() == n { return n }
     } else if n < line.len() && line.byte(n) == ' ' { return n }
     0
 }
 
-pub fn label(line: str, size: u64) -> bool {
-    width(line, '<', size) > 0 || width(line, '|', size) > 0 || width(line, '>', size) > 0
+/// A complete block identifies its own width, including short custom markers.
+/// The merge Git recreates for a report may differ from the working file.
+pub fn detected(lines: [str], preferred: u64) -> u64 {
+    let n: u64 = 0
+    let divider = false
+    let found: Option<u64> = .None
+    for l in lines {
+        let start = width(l, '<')
+        if start > 0 && (n != preferred || start == preferred) {
+            n = start
+            divider = false
+        } else if n > 0 && width(l, '=') == n {
+            divider = true
+        } else if divider && width(l, '>') == n {
+            if n == preferred { return n }
+            found = .Some(n)
+            n = 0
+            divider = false
+        }
+    }
+    found ?? preferred
 }
 
-pub fn has(lines: [str], size: u64) -> bool {
-    lines.any { l => label(l, size) || l.starts_with("(??)") }
+priv fn candidate(l: str, size: u64, actual: u64) -> bool {
+    if l.starts_with("(??)") { return true }
+    if l.is_empty() { return false }
+    let ch = l.byte(0)
+    if ch != '<' && ch != '|' && ch != '>' && ch != '=' { return false }
+    let n = width(l, ch)
+    n == size || n == actual || n == 7 || (ch != '=' && n > 7)
+}
+
+/// Only compare files when an input also contains a possible marker. Align
+/// the lines so an existing heading after a conflict keeps its own underline.
+priv fn additions(lines: [str], side: [str], move candidates: Vec<u64>, size: u64, actual: u64) -> Vec<u64> {
+    if candidates.is_empty() || !(side.any { l => candidate(l, size, actual) }) { return move candidates }
+    let out: Vec<u64> = []
+    let next: u64 = 0
+    for change in meld.chunks.compare(side, lines, [], false, [], diff.Options {}) {
+        let .Some(c) = change.left else { continue }
+        while next < candidates.len() && candidates[next] < c.a1 {
+            if candidates[next] >= c.a0 { out.push(candidates[next]) }
+            next += 1
+        }
+    }
+    out
+}
+
+/// A marker is left over only if it is new relative to both inputs.
+pub fn remaining(lines: [str], ours: [str], theirs: [str], size: u64) -> Vec<u64> {
+    let actual = detected(lines, size)
+    let candidates = [i for i in 0..lines.len if candidate(lines[i], size, actual)]
+    let added = additions(lines, ours, move candidates, size, actual)
+    additions(lines, theirs, move added, size, actual)
+}
+
+test "marker detection preserves existing underlines and identifies new partial markers" {
+    let original = ["Heading", "=======", "body"]
+    assert remaining(original, original, original, 7).is_empty()
+    assert remaining(["Heading", "=======", "body", "======="], original, original, 7) == [3u64]
+    assert remaining(["=======", "Heading", "=======", "body"], original, original, 7) == [0u64]
+    let left = ["ours", "", "Heading", "======="]
+    let right = ["theirs", "", "Heading", "======="]
+    assert remaining(["ours", "=======", "theirs", "", "Heading", "======="], left, right, 7) == [1u64]
+    assert remaining(["a", "=====", "b"], [], [], 5) == [1u64]
+    assert remaining(["a", "=====", "b"], [], [], 7).is_empty()
+    assert remaining(["<<<<< HEAD", "a", "=====", "b", ">>>>> topic"], [], [], 12) == [0u64, 2, 4]
 }
