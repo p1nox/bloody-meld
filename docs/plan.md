@@ -255,7 +255,8 @@ The review still didn't cover most of the window code, or Blood's libraries.
 - Done: a [changelog](../CHANGELOG.md), a form for reporting bugs, and a [security page](../SECURITY.md).
 - Done: the README shows a conflict being resolved, recorded in the Linux container with `make animation`.
 - Done: a description, topics, a preview image for shared links
-  (`docs/images/social-preview.png`), and private vulnerability reporting, which the security page points to.
+  (`docs/images/social-preview.png`, made from [its own page](../assets/social-preview.html), which says how), and
+  private vulnerability reporting, which the security page points to.
 
 **5d. Publish the builds.** Done: pushing a tag such as `v0.0.1` runs the [release
 workflow](../.github/workflows/release.yml). It tests again, builds a download for macOS on Apple silicon, Linux on ARM

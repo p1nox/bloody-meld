@@ -82,11 +82,13 @@ own: no fonts, pictures or logos from a game.
 
 - Red is the colour of the frame: rules, marks and the button's border. Links are bone-white with a red underline,
   so they read as links without colour too.
-- It says what the README says, in the same order, so the two don't drift apart.
+- It says what the README says, in the same order, so the two don't drift apart, and ends with the licence. Below
+  it, the footer is a darker band of its own: the burning Cinder, the name, and links to the project elsewhere.
 - Every command and prompt has a Copy button; output has none.
-- In the footer the 8-bit Cinder is in flames: pixel fire behind it and over its lower part, jumping in whole
-  pixels, with embers that rise, and its light wavers over the whole footer like a candle's. It is the only thing
-  that moves for decoration. Visitors who ask for less motion see the fire and its light still, and the last
+- At the top, Cinder's red glow pulses slowly and lights the top of the page with it.
+- In the footer the 8-bit Cinder is in flames: a fire twice its width climbs its sides and high over its top and
+  licks its face, jumping in whole pixels, with embers that rise, and its light wavers over the whole footer like a
+  candle's. Nothing else moves for decoration. Visitors who ask for less motion see the glow, the fire and its light still, and the last
   picture of the animation.
 
 ## Future decisions
