@@ -551,3 +551,23 @@ test "incoming attributes cannot hide the conflict markers Git actually wrote" {
         }
     }
 }
+
+test "replacing a side cannot hide the markers left in the result" {
+    provide { std.sys.Host } {
+        let dir = small()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert git(dir, "Ana", ["merge", "main"])?.code == 1
+        let left = "1\nzwei\n=======\ntwo\n3\n4\n5\n6\n7\n8\n"
+        std.sys.write_text("$dir/f", left)?
+        std.sys.write_text("$dir/copy", left)?
+        let r = meld.app.rig(["$dir/f"])
+        assert r.held.app.tabs[0].file.needs_conflict_warning()
+        for pane in [0u64, 2] {
+            let r = meld.app.rig(["$dir/f"])
+            r.held.app.tabs[0].file.replace_pane(pane, "$dir/copy")
+            r.held.app.tabs[0].file.start()
+            assert r.held.app.tabs[0].file.needs_conflict_warning()
+            assert !r.held.app.save(1, false)
+        }
+    }
+}

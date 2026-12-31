@@ -87,3 +87,12 @@ test "a literal example with shorter markers is not an extra conflict" {
     assert whole.hunks.len() == 1 && whole.hunks[0].at == 5
     assert whole.hunks[0].ours == ["ours"] && whole.hunks[0].theirs == ["theirs"]
 }
+
+test "leftover markers are read at the width of Git's merge, not of a literal example" {
+    let example = "<<<<<<< x\na\n=======\nb\n>>>>>>> y\n"
+    let lines = "${example}1\nzwei\n============\ntwo\n".split("\n")
+    let marks = meld.markers.remaining(lines, "${example}1\nzwei\n".split("\n"), "${example}1\ntwo\n".split("\n"), 12)
+    assert marks == [7u64]
+    let now = read(lines, 12, marks)
+    assert now.hunks.len() == 1 && now.hunks[0].at == 7
+}

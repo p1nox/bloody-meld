@@ -125,6 +125,8 @@ pub struct FileDiff {
     /// The file in a Git repository that saving the middle pane may resolve: its folder and path.
     pub resolves: Option<(str, str)> = .None
     pub marker_size: u64 = 7
+    /// Another file was opened in this pane, so it no longer shows an input of the merge.
+    replaced: [bool; 3] = [false; 3]
     /// Bytes and mode actually saved to the conflicted path. Reading the pane
     /// again may change its disk hash but cannot authorise a different resolution.
     resolution: Option<(u64, u16)> = .None
@@ -533,6 +535,7 @@ pub fn FileDiff.replace_pane(mut f: FileDiff, pane: u64, path: str) needs { std.
         f.result_saved = false
         f.automatic = false
     }
+    f.replaced[pane] = true
     f.panes[pane] = Pane.load(path)
     f.forget(pane)
     f.sync.clear()
@@ -778,8 +781,12 @@ pub fn FileDiff.conflicts(f: FileDiff) -> u64 {
     n
 }
 
+/// Only a side as it was opened (or undone back to) can excuse a marker-like line.
 priv fn FileDiff.has_markers(f: FileDiff, lines: [str]) -> bool {
-    !meld.markers.remaining(lines, f.panes[0].text.lines, f.panes[2].text.lines, f.marker_size).is_empty()
+    let (no_ours, no_theirs): (Vec<str>, Vec<str>) = ([], [])
+    let ours = if f.panes[0].rev == 0 && !f.replaced[0] { f.panes[0].text.lines } else { no_ours }
+    let theirs = if f.panes[2].rev == 0 && !f.replaced[2] { f.panes[2].text.lines } else { no_theirs }
+    !meld.markers.remaining(lines, ours, theirs, f.marker_size).is_empty()
 }
 
 /// Replacing a side or changing the display filters can hide a conflict in

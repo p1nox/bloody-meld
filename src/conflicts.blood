@@ -248,7 +248,8 @@ struct Hunk { at: u64, end: u64, ours: Vec<str> = [], base: Vec<str> = [], their
 struct Marked { hunks: Vec<Hunk> = [], ours: Vec<str> = [], theirs: Vec<str> = [], both: Vec<str> = [], ours_at: Vec<u64> = [], theirs_at: Vec<u64> = [] }
 
 priv fn read(lines: [str], size: u64 = 7, markers: [u64] = []) -> Marked {
-    let size = meld.markers.detected(lines, size)
+    // A result being placed uses the width of Git's merge, not that of a literal example it holds.
+    let size = if markers.is_empty() { meld.markers.detected(lines, size) } else { size }
     let m = Marked {}
     let i: u64 = 0
     let next: u64 = 0

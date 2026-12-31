@@ -295,3 +295,18 @@ test "older Recent entries never assume an in-place result is the ancestor" {
         }
     }
 }
+
+test "pushing a leftover marker into a side doesn't make it part of the input" {
+    provide { std.sys.Host } {
+        let dir = meld.app.fresh()?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.write_text("$dir/ours", "a\n")?
+        std.sys.write_text("$dir/merged", "a\n=======\n")?
+        std.sys.write_text("$dir/theirs", "a\n")?
+        let a = start(meld.cli.parse(["$dir/ours", "$dir/merged", "$dir/theirs"])?, meld.prefs.Prefs {}, false)
+        assert a.tabs[0].file.needs_conflict_warning()
+        a.tabs[0].file.push(0, 1, 0, .Replace)
+        assert a.tabs[0].file.panes[0].text.lines == ["a", "=======", ""]
+        assert a.tabs[0].file.needs_conflict_warning()
+    }
+}
