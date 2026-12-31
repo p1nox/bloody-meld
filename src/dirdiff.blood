@@ -588,8 +588,6 @@ pub fn DirDiff.replaces(d: DirDiff, node: u64, to: u64) -> bool needs { std.sys.
 /// when everything stays inside.
 // shortcut: passes over names that aren't valid UTF-8, look at the bytes if std can list folders that way
 pub fn DirDiff.leaves(d: DirDiff, node: u64, from: u64, to: u64) -> Option<str> needs { std.sys.Fs } {
-    let root = (try std.sys.Fs.resolve(d.roots[to])).ok()?
-    let inside = if root.ends_with("/") { root.clone() } else { "$root/" }
     let top = d.path_of(node, from)
     let todo: Vec<(str, str)> = [(top.clone(), d.path_of(node, to))]
     while (try todo.pop()).ok() is .Some((src, dst)) {
@@ -597,8 +595,7 @@ pub fn DirDiff.leaves(d: DirDiff, node: u64, from: u64, to: u64) -> Option<str> 
         // A link is copied as a link, and takes the place of one that is there.
         let link = (try std.sys.Fs.lstat(src)).ok().map { move s => s.kind is .Symlink } ?? false
         if link && src != top { continue }
-        let real = lands(dst, link && !folder)
-        if real != root && !real.starts_with(inside) { return .Some(real) }
+        if outside(d.roots[to], dst, link && !folder) is .Some(real) { return .Some(real) }
         if !folder { continue }
         // What can't be read can't be copied either.
         let listing = std.sys.Fs.list_lossless(src) catch { _ => continue }
@@ -608,6 +605,15 @@ pub fn DirDiff.leaves(d: DirDiff, node: u64, from: u64, to: u64) -> Option<str> 
         }
     }
     .None
+}
+
+/// Where `path` really is, when a link takes it out of `root`. `.None` when it stays inside, or
+/// when there is no root. `itself` is for a link at the end that isn't followed.
+pub fn outside(root: str, path: str, itself: bool) -> Option<str> needs { std.sys.Fs } {
+    if root.is_empty() { return .None }
+    let top = (try std.sys.Fs.resolve(root)).ok()?
+    let real = lands(path, itself)
+    if real == top || real.starts_with(if top.ends_with("/") { top.clone() } else { "$top/" }) { .None } else { .Some(real) }
 }
 
 /// The place a path really is, also when its end isn't there yet. `itself` is for a link at the end

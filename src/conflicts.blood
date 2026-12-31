@@ -539,7 +539,7 @@ pub fn report(dir: str, branch: str) -> Report needs { std.sys.Fs, std.sys.Proce
 }
 
 /// Text from other people without what could move the cursor or change colours in a terminal.
-priv fn safe(s: str) -> str {
+pub fn safe(s: str) -> str {
     let out = std.bytes.Bytes.new()
     let i: u64 = 0
     while i < s.len() {

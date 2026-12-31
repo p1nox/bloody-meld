@@ -104,7 +104,7 @@ priv fn for_agents(args: meld.cli.Args) -> u8 needs { std.sys.Fs, std.sys.Proces
         code
     } catch {
         meld.vc.Failed { why } => {
-            std.sys.Stdio.eprintln("bloody-meld: $why")
+            complain(why)
             2
         }
     }
@@ -135,11 +135,14 @@ priv fn about_asked() -> bool needs { Mac } {
     false
 }
 
+/// Errors can quote file names and what Git said, which may hold codes that a terminal would obey.
+priv fn complain(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloody-meld: ${meld.conflicts.safe(why)}") }
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, Mac, ui.WindowHost, ui.desktop.Host.Live } {
         let args = meld.cli.parse(std.os.args()) catch {
             meld.cli.Usage { why } => {
-                std.sys.Stdio.eprintln("bloody-meld: $why")
+                complain(why)
                 return 2
             }
         }
@@ -155,9 +158,9 @@ pub fn main() -> u8 {
         if args.playground is .Some(at) {
             let made = try meld.playground.make(at)
             match made {
-                .Ok(dir) => { let _ = try std.sys.Stdio.write_out(meld.playground.next(dir)) }
+                .Ok(dir) => { let _ = try std.sys.Stdio.write_out(meld.conflicts.safe(meld.playground.next(dir))) }
                 .Err(e) => {
-                    std.sys.Stdio.eprintln("bloody-meld: ${e.why}")
+                    complain(e.why)
                     return 1
                 }
             }

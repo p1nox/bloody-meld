@@ -276,7 +276,13 @@ pub fn remember(item: Recent) needs { std.sys.Env, std.sys.Fs } {
 /// Losing one of these lists is not worth an error message.
 priv fn keep(dir: str, name: str, text: str) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all(dir)
-    let _ = try std.sys.Fs.write_atomic("$dir/$name", std.bytes.of_str(text))
+    // Only the user may read them: they name what was compared, and say what was committed.
+    let f = std.sys.AtomicFile.create("$dir/$name", 0o600) catch { _ => return }
+    if (try f.write_all(std.bytes.of_str(text))).ok() is .None {
+        f.abort()
+        return
+    }
+    let _ = try f.commit()
 }
 
 /// Earlier commit messages, latest first.

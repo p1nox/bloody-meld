@@ -30,6 +30,7 @@ for how in help -h --help; do ok "$how prints the help" says "Usage: bloody-meld
 ok "help in a file has no colours" plain "$bm" help
 ok "help in a terminal shows the logo" logo help
 ok "an unknown option stops it" gives 2 "$bm" --no-such-option
+ok "an error quotes what it was given without terminal codes" sh -c "! '$bm' '--x$(printf '\033')[31m' 2>&1 | grep -q \"$(printf '\033')\""
 ok "agents prints the instructions" says "bloody-meld conflicts" "$bm" agents
 ok "agents --skill prints a skill" says "name: bloody-meld" "$bm" agents --skill
 ok "playground makes a repository" "$bm" playground "$tmp/pg"

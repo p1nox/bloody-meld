@@ -58,6 +58,7 @@ pub enum Act {
     SaveAs { pane: u64, path: str, disk: Option<u64>, utf8: bool }
     SaveUtf8 { pane: u64 }
     SaveConflict { pane: u64 }
+    SaveOutside { pane: u64 }
     SavePatch { path: str, from: u64, to: u64, disk: Option<u64> }
     Transfer { nodes: Vec<u64>, from: u64, to: u64 }
     Trash { nodes: Vec<u64>, side: u64 }
@@ -460,6 +461,7 @@ priv fn App.dir_pair(a: App, t: u64, node: u64) -> meld.filediff.FileDiff needs 
     for s in 0..paths.len() {
         // A side without the file saves to where it would go.
         if paths[s].is_empty() { f.panes[s].target = d.path_of(node, s) }
+        f.panes[s].root = d.roots[s].clone()
         if d.read_only {
             f.panes[s].fixed = true
             f.panes[s].label = std.path.join(d.label(s), d.nodes[node].path)
@@ -637,6 +639,13 @@ pub fn Tab.title(t: Tab) -> str {
 /// Saves one pane, asking first when that needs a decision.
 pub fn App.save(mut a: App, pane: u64, force: bool) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let t = a.cur
+    if !force && meld.dirdiff.outside(a.tabs[t].file.panes[pane].root, a.tabs[t].file.panes[pane].target, false) is .Some(real) {
+        a.modal = .Confirm {
+            act: .SaveOutside { pane }, title: "Save to another folder?", yes: "Save", other: ""
+            body: "A link leads out of this folder, so this writes to $real."
+        }
+        return false
+    }
     if !force && pane == 1 && a.tabs[t].file.needs_conflict_warning() {
         a.modal = .Confirm {
             act: .SaveConflict { pane }, title: "Save with conflicts?", yes: "Save anyway", other: ""
@@ -795,6 +804,11 @@ priv fn App.perform(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) needs { std.sy
             }
         }
         .SaveConflict { pane } => { let _ = a.write_pane(pane, false) }
+        .SaveOutside { pane } => {
+            // Asked once for this file.
+            a.tabs[t].file.panes[pane].root = ""
+            let _ = a.save(pane, false)
+        }
         .SaveAs { pane, path, disk, utf8 } => a.save_copy(pane, path, utf8, disk)
         .SaveUtf8 { pane } => {
             a.tabs[t].file.panes[pane].text.encoding = .Utf8

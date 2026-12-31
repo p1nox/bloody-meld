@@ -32,6 +32,8 @@ pub struct Pane {
     pub text: meld.buffer.Text
     /// A hash of `target` as last seen on disk, `.None` when it isn't there.
     pub disk: Option<u64> = .None
+    /// The folder of the comparison this file was opened from, so that saving notices a link out of it.
+    pub root: str = ""
     /// Recent restored a separate destination whose contents haven't been shown.
     pub confirm_output: bool = false
     pub rev: u64 = 0
@@ -455,6 +457,8 @@ pub fn FileDiff.can_resolve(f: FileDiff) -> bool needs { std.sys.Fs } {
 
 /// Points a pane at another file. Its text is unsaved until written there.
 pub fn FileDiff.save_as(mut f: FileDiff, pane: u64, path: str) needs { std.sys.Fs } {
+    // A name chosen by hand is where the person wants it.
+    f.panes[pane].root = ""
     f.panes[pane].target = path.clone()
     f.panes[pane].path = path.clone()
     f.panes[pane].label = ""

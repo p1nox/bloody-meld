@@ -339,6 +339,37 @@ test "copying through a link that leaves the folder asks, and says where it goes
     }
 }
 
+test "saving or trashing through a link that leaves the folder says where it goes" {
+    provide { std.sys.Host } {
+        let dir = std.sys.Fs.resolve(fresh()?)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        for f in ["a/x", "b", "out"] { std.sys.Fs.make_dir_all("$dir/$f")? }
+        std.sys.write_text("$dir/a/x/f", "one\n")?
+        std.sys.write_text("$dir/out/f", "two\n")?
+        assert meld.dirdiff.run("ln", ["-s", "../out", "$dir/b/x"]) == ""
+        let r = rig(["$dir/a", "$dir/b"])
+        while r.held.app.tabs[0].dir.scanning() { r.send(.Tick) }
+        r.held.app.tabs[0].dir.toggle_all(0, true)
+        r.held.app.select(1, 1, .One)
+        r.send(.Do(.Trash))
+        assert r.held.app.modal is .Confirm { act: .Trash { nodes: _, side: 1 }, title: _, body, yes: _, other: _ } && body.contains("moves $dir/out/f to the trash")
+        r.key(.Escape, ui.Mods {})
+        r.held.app.select(1, 0, .One)
+        r.key(.Enter, ui.Mods {})
+        assert r.held.app.tabs.len() == 2 && r.held.app.cur == 1
+        r.press(.PushRight)
+        r.press(.NextPane)
+        r.press(.Save)
+        assert r.held.app.modal is .Confirm { act: .SaveOutside { pane: 1 }, title: _, body, yes: _, other: _ } && body.contains("writes to $dir/out/f")
+        assert std.sys.Fs.read_text("$dir/out/f")? == "two\n"
+        r.send(.Submit)
+        assert std.sys.Fs.read_text("$dir/out/f")? == "one\n"
+        // Once is enough for this file.
+        r.press(.Save)
+        assert r.held.app.modal is .None
+    }
+}
+
 test "cancel save as when encoding fails" {
     provide { std.sys.Host } {
         let dir = fresh()?

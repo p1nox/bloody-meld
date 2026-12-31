@@ -1,0 +1,15 @@
+namespace meld.prefs
+
+test "the lists of recent comparisons and commit messages are for the user's eyes only" {
+    provide { std.sys.Host } {
+        let dir = std.path.join(std.sys.temp_dir(), "bloody-meld-test-keep-${std.sys.Clock.now()}")
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all(dir)?
+        // One there from an older version, readable by everyone, becomes private too.
+        std.sys.write_text("$dir/messages.json", "[]")?
+        keep(dir, "recent.json", "[]")
+        keep(dir, "messages.json", "[\"Fix\"]")
+        for name in ["recent.json", "messages.json"] { assert std.sys.Fs.stat("$dir/$name")?.mode % 512 == 0o600 }
+        assert std.sys.Fs.read_text("$dir/messages.json")? == "[\"Fix\"]"
+    }
+}

@@ -802,6 +802,9 @@ priv fn App.run_dir(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             let nodes = [i for i in a.tabs[t].dir.chosen() if a.tabs[t].dir.nodes[i].sides[side] is .Some(_)]
             if nodes.is_empty() { return }
             let body = if nodes.len() == 1 { a.tabs[t].dir.path_of(nodes[0], side) } else { "${nodes.len()} files and folders from ${a.tabs[t].dir.label(side)}" }
+            let away: Option<str> = .None
+            for i in nodes { if away is .None { away = meld.dirdiff.outside(a.tabs[t].dir.roots[side], a.tabs[t].dir.path_of(i, side), true) } }
+            if away is .Some(real) { body = "$body. A link leads out of this folder, so this moves $real to the trash." }
             a.modal = .Confirm { act: .Trash { nodes: move nodes, side }, title: "Move to the trash?", yes: "Move to trash", other: "", body }
         }
         _ => {}
@@ -924,7 +927,13 @@ priv fn App.run_vc(mut a: App, c: Cmd, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
                 body: "$what: back to the last commit. This can't be undone."
             }
         }
-        .Trash => a.modal = .Confirm { act: .VcTrash { paths: move paths }, title: "Move to the trash?", yes: "Move to trash", other: "", body: what }
+        .Trash => {
+            let root = a.tabs[t].vc.root.clone()
+            let away: Option<str> = .None
+            for p in paths { if away is .None { away = meld.dirdiff.outside(root, std.path.join(root, p), true) } }
+            let body = if away is .Some(real) { "$what. A link leads out of this folder, so this moves $real to the trash." } else { what }
+            a.modal = .Confirm { act: .VcTrash { paths: move paths }, title: "Move to the trash?", yes: "Move to trash", other: "", body }
+        }
         _ => {}
     }
     a.layout()
