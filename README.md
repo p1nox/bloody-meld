@@ -25,7 +25,7 @@
   <img src="docs/images/merge-light.png" width="900" alt="A three-way merge in Bloody Meld, in the light theme. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
 </p>
 
-This is an alpha, version 0.0.1. Expect rough edges, and keep your work in version control. To try it,
+This is an alpha, expect rough edges. To try it,
 [install it](#install) and [practise on a sample](#practise-on-a-sample).
 
 ## Install
@@ -36,10 +36,7 @@ On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:
 curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
 ```
 
-It installs to `~/.local/bin`, as `bloody-meld` and the shorter `bmeld`. Run it again to update. On Linux it needs glibc 2.35 or
-newer (Ubuntu 22.04, Debian 12 and later) and a Vulkan driver, and it says so when one is missing. To remove it,
-delete `~/.local/bin/bloody-meld`, `~/.local/bin/bmeld` and `~/.local/share/bloody-meld`, and on Linux also
-`bloody-meld.desktop` in `~/.local/share/applications` and `bloody-meld.png` in `~/.local/share/icons/hicolor/256x256/apps`.
+It installs `bloody-meld` and the shorter `bmeld` to `~/.local/bin`, without sudo. Run it again to update.
 
 You can also download a release from the [releases page](https://github.com/p1nox/bloody-meld/releases), or
 [build it](#build).

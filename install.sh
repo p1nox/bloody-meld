@@ -3,9 +3,35 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
 #
-# It downloads the latest release for this system, checks it against the release's checksums, and puts it
-# in ~/.local/share/bloody-meld, with `bloody-meld` and the shorter `bmeld` in ~/.local/bin. No sudo.
-# BLOODY_MELD_PREFIX changes ~/.local, and BLOODY_MELD_DOWNLOADS where the release is downloaded from.
+# Run it again to update.
+#
+# What it does:
+#   1. Checks the system: macOS with Apple silicon, or Linux on ARM or Intel/AMD. On Linux it needs
+#      glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later). It needs curl and tar. (The program
+#      itself needs macOS 15 or newer, which this doesn't check.)
+#   2. Downloads SHA256SUMS.txt from the latest release (not pre-releases), then the archive for this
+#      system, and stops if the archive doesn't match its checksum.
+#   3. Unpacks it and copies it to ~/.local/share/bloody-meld. The old version is replaced only once the
+#      new one is in place next to it.
+#   4. Links ~/.local/bin/bloody-meld and the shorter ~/.local/bin/bmeld to the program.
+#   5. On Linux, adds bloody-meld.desktop to ~/.local/share/applications and bloody-meld.png to
+#      ~/.local/share/icons/hicolor/256x256/apps, so it shows in the desktop's app menu.
+#   6. Says if ~/.local/bin isn't in your PATH, and on Linux if no Vulkan driver was found; it needs one
+#      to draw its window (on Debian and Ubuntu: sudo apt install mesa-vulkan-drivers).
+#
+# It installs for this user only, and never uses sudo.
+#
+# Settings:
+#   BLOODY_MELD_PREFIX     installs under this folder instead of ~/.local
+#   BLOODY_MELD_DOWNLOADS  downloads the release from this address instead of GitHub
+#
+# To remove it, delete:
+#   ~/.local/bin/bloody-meld
+#   ~/.local/bin/bmeld
+#   ~/.local/share/bloody-meld
+#   and on Linux also:
+#   ~/.local/share/applications/bloody-meld.desktop
+#   ~/.local/share/icons/hicolor/256x256/apps/bloody-meld.png
 #
 # Everything is in a function called on the last line, so half a download of this script does nothing.
 
