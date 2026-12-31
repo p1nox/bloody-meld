@@ -152,7 +152,9 @@ and index alone. Both need Git 2.40 or newer.
 
 When a merge, rebase, cherry-pick or revert stops at conflicts, paste this to your agent:
 
-> Run `bloody-meld agents` and follow it to resolve the conflicts in this repository.
+```text
+Run bloody-meld agents and follow it to resolve the conflicts in this repository.
+```
 
 This is a real session on the [sample](#practise-on-a-sample), shortened to one of its 28 conflicts:
 
@@ -163,7 +165,9 @@ This is a real session on the [sample](#practise-on-a-sample), shortened to one 
 You can paste that line each time. If you want your agent to remember it, paste this once. It saves a note of a few lines that says
 to run `bloody-meld agents`:
 
-> Run `bloody-meld agents --skill` and save what it prints as a personal skill called bloody-meld.
+```text
+Run bloody-meld agents --skill and save what it prints as a personal skill called bloody-meld.
+```
 
 ### See why each side changed
 

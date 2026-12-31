@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bloody Meld: a fast diff and merge tool</title>
-  <meta name="description" content="Meld rewritten in Blood as one self-contained native program. Compare files and folders, merge three ways, and let your coding agent resolve conflicts.">
+  <meta name="description" content="Meld rewritten in Blood as one self-contained native program, with no Python or GTK. Compare files and folders, merge three ways, and let your coding agent resolve conflicts.">
   <meta property="og:title" content="Bloody Meld">
   <meta property="og:description" content="Meld rewritten in Blood as one self-contained native program, for you and your coding agent.">
   <meta property="og:image" content="https://p1nox.github.io/bloody-meld/images/social-preview.png">
   <meta property="og:url" content="https://p1nox.github.io/bloody-meld/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0c0b0a">
+  <meta name="theme-color" content="#080707">
   <link rel="icon" href="images/cinder-8bit.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -19,70 +19,77 @@
 <body>
 <main>
   <header class="hero">
-    <img class="sigil" src="images/bloody-meld.png" width="160" height="160" alt="">
+    <img class="sigil" src="images/bloody-meld.png" width="160" height="160" alt="The Bloody Meld logo: a red drop inside a square spiral of crimson and charcoal">
     <h1>Bloody Meld</h1>
-    <p class="lead">Meld, reforged in Blood: one self-contained native program, with no Python or GTK.
-      Compare files and folders, merge three ways, and let your coding agent settle the conflicts.</p>
+    <p class="badges">
+      <a href="https://github.com/p1nox/bloody-meld/actions/workflows/test.yml">Tests</a>
+      <a href="https://deepwiki.com/p1nox/bloody-meld">Ask DeepWiki</a>
+      <a href="https://discord.gg/Y7hfXE7kh3">Join the Discord</a>
+      <a href="https://github.com/p1nox/bloody-meld/blob/main/COPYING">GPL 2.0 or later</a>
+    </p>
+    <p class="lead">
+      <img class="icon" src="images/meld.svg" width="16" height="16" alt=""> <a href="https://gitlab.gnome.org/GNOME/meld">Meld</a> rewritten in
+      <img class="icon" src="images/blood.svg" width="16" height="16" alt=""> <a href="https://github.com/anomalyco/blood">Blood</a> as one
+      self-contained native program, with no Python or GTK.</p>
   </header>
-
-  <section class="panel" aria-labelledby="install">
-    <h2 id="install">Install</h2>
-    <p>On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:</p>
-    <div class="command">
-      <code id="command">curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh</code>
-      <button type="button" id="copy" aria-live="polite" hidden>Copy</button>
-    </div>
-    <p>It installs <code>bloody-meld</code> and the shorter <code>bmeld</code> to <code>~/.local/bin</code>, without
-      sudo. Run it again to update. It is an alpha: keep your work in version control. You can also download a build
-      from the <a href="https://github.com/p1nox/bloody-meld/releases">releases page</a>.</p>
-  </section>
 
   <figure class="framed">
     <picture>
       <source srcset="images/resolve.png" media="(prefers-reduced-motion: reduce)">
       <img src="images/resolve.gif" width="1100" height="620" alt="Resolving a conflict in Bloody Meld: both sides added a function in the same place. The function from the left goes into the result, the one from the right goes below it, the brace they shared is typed in, and the file is saved.">
     </picture>
-    <figcaption>Both sides added a function in the same place. Take one, then the other, and save.</figcaption>
   </figure>
+  <div class="framed">
+    <img src="images/merge-dark.png" width="2480" height="1280" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
+  </div>
 
-  <section aria-labelledby="features">
-    <h2 id="features">What it does</h2>
-    <div class="items">
-      <div class="item">
-        <h3>For you, in a window</h3>
-        <ul>
-          <li><strong>Compare files</strong>, two or three side by side. Edit them in place, and push changes across with a click.</li>
-          <li><strong>Compare folders, archives and pictures</strong>, and copy files between folders.</li>
-          <li><strong>Merge three ways.</strong> Changes that don't conflict can merge by themselves; conflicts wait for you.</li>
-          <li><strong>See what changed in Git</strong>, and stage, commit, revert, pull and push. Mercurial, Subversion, Bazaar, Darcs and CVS work too.</li>
-          <li><strong>Plug it into Git</strong> as its diff and merge tool.</li>
-          <li><strong>Keep your keys.</strong> The shortcuts are Meld's, or close to them.</li>
-        </ul>
-      </div>
-      <div class="item">
-        <h3>For you and your coding agent, in a terminal</h3>
-        <ul>
-          <li><strong>Let an agent resolve conflicts</strong> with one line to paste.</li>
-          <li><strong>Nothing else to install.</strong> No skills, plugins or servers: the commands and the instructions for agents are in the program.</li>
-          <li><strong>See why each side changed.</strong> Every conflict comes with the commits behind it, as text or JSON.</li>
-          <li><strong>See conflicts before you merge</strong>, without touching a file.</li>
-          <li><strong>Check a finished merge</strong> for changes that were lost, and lines that come from neither side.</li>
-        </ul>
-      </div>
-    </div>
-    <p class="legend">In a comparison,
-      <span class="insert">green is a change on one side</span>,
-      <span class="replace">blue is a replacement</span>, and
-      <span class="conflict">red is a conflict</span>.</p>
-    <div class="framed">
-      <img src="images/merge-dark.png" width="2480" height="1280" alt="A three-way merge in Bloody Meld. The result is in the middle, with one version on each side. A new line is green, changed lines are blue, and a conflict is red. Arrows between the panes copy each change.">
-    </div>
+  <p class="note">This is an alpha, expect rough edges. To try it, <a href="#install">install it</a> and
+    <a href="#practise-on-a-sample">practise on a sample</a>.</p>
+
+  <section class="panel" aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <p>On macOS with Apple silicon (version 15 or newer), or Linux on ARM or Intel/AMD:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh</code></pre>
+    <p>It installs <code>bloody-meld</code> and the shorter <code>bmeld</code> to <code>~/.local/bin</code>, without sudo. Run it again to update.</p>
+    <p>You can also download a release from the <a href="https://github.com/p1nox/bloody-meld/releases">releases page</a>, or
+      <a href="#build">build it</a>. To use it with <code>git difftool</code> and <code>git mergetool</code>, see
+      <a href="#as-gits-diff-and-merge-tool">As Git's diff and merge tool</a>.</p>
   </section>
 
-  <section class="panel" aria-labelledby="speed">
-    <h2 id="speed">How fast it is</h2>
-    <p>Against Meld for Mac 3.22.3 on an Apple M2 Pro with 16 GB, from starting the program to a finished comparison
-      on the screen. The median of 5 runs.</p>
+  <section aria-labelledby="features">
+    <h2 id="features">Features</h2>
+    <div class="items">
+      <div class="item">
+        <h3>Traditional</h3>
+        <p class="for">For you, in a window</p>
+        <ul>
+          <li><a href="#files-folders-and-pictures">Compare files</a>, two or three side by side. Edit them in place, and push changes across with a click.</li>
+          <li><a href="#files-folders-and-pictures">Compare folders, archives and pictures</a>, and copy files between folders.</li>
+          <li><a href="#three-way-merges">Merge three ways.</a> Changes that don't conflict can merge by themselves; conflicts wait for you.</li>
+          <li><a href="#version-control">See what changed in Git</a>, and stage, commit, revert, pull and push. Mercurial, Subversion, Bazaar, Darcs and CVS work too.</li>
+          <li><a href="#as-gits-diff-and-merge-tool">Plug it into Git</a> as its diff and merge tool.</li>
+          <li><a href="https://github.com/p1nox/bloody-meld/blob/main/docs/keys.md">Keep your keys.</a> The shortcuts are Meld's, or close to them.</li>
+        </ul>
+      </div>
+      <div class="item">
+        <h3>Agentic</h3>
+        <p class="for">For you and your coding agent, in a terminal</p>
+        <ul>
+          <li><a href="#let-an-agent-resolve-conflicts">Let an agent resolve conflicts</a> with one line to paste.</li>
+          <li><a href="#agentic-usage">Nothing else to install.</a> No skills, plugins or servers: the commands and the instructions for agents are all in the program.</li>
+          <li><a href="#see-why-each-side-changed">See why each side changed.</a> Every conflict comes with the commits behind it, as text or JSON.</li>
+          <li><a href="#see-why-each-side-changed">See conflicts before you merge</a>, without touching a file.</li>
+          <li><a href="#check-a-finished-merge">Check a finished merge</a> for changes that were lost, and lines that come from neither side.</li>
+        </ul>
+      </div>
+    </div>
+    <p>To test any of this without risking your own work, you or your agent can <a href="#practise-on-a-sample">practise on a sample</a>.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="benchmarks">
+    <h2 id="benchmarks">Benchmarks</h2>
+    <p>Against Meld for Mac 3.22.3, on an Apple M2 Pro with 16 GB, from starting the program to a finished comparison on
+      the screen. The median of 5 runs:</p>
     <div class="table">
       <table>
         <thead>
@@ -96,35 +103,241 @@
         </tbody>
       </table>
     </div>
-    <p>The app is 5.1 MB, against Meld's 141 MB. See <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/benchmarks.md#results">how it was measured</a>.</p>
+    <p>The app is 5.1 MB, against Meld's 141 MB. In 2,000 random merges, wherever Git merged cleanly, Bloody Meld gave
+      the same result. The <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/benchmarks.md#results">benchmark guide</a>
+      has how it was measured, the fastest and slowest runs, and what to keep in mind. Run it yourself with
+      <code>make bench</code>. Either way take it as a grain of salt, as with any benchmark.</p>
   </section>
 
-  <section aria-labelledby="more">
-    <h2 id="more">Read more</h2>
-    <ul class="links">
-      <li><a href="https://github.com/p1nox/bloody-meld#readme">How to use it</a>, in a window and with an agent</li>
-      <li><a href="https://github.com/p1nox/bloody-meld/blob/main/docs/playground.md">Practise on a sample</a>, without risking your own work</li>
-      <li><a href="https://github.com/p1nox/bloody-meld/blob/main/docs/keys.md">The keys</a></li>
-      <li><a href="https://github.com/p1nox/bloody-meld/releases">Releases</a> and <a href="https://github.com/p1nox/bloody-meld/blob/main/CHANGELOG.md">what changed</a></li>
-      <li><a href="https://github.com/p1nox/bloody-meld">The source code</a></li>
+  <section aria-labelledby="traditional-usage">
+    <h2 id="traditional-usage">Traditional usage</h2>
+
+    <h3 id="files-folders-and-pictures">Files, folders and pictures</h3>
+<pre><code>bloody-meld old.txt new.txt             # two files
+bloody-meld folder1 folder2             # folders, or archives such as a.zip b.zip
+bloody-meld before.png after.png        # pictures
+bloody-meld --newtab old.txt new.txt    # in the window that is already open, without waiting for it
+bloody-meld --newtab                    # an empty window
+bloody-meld --help                      # everything else</code></pre>
+    <p>You also get syntax colours in four schemes, line wrapping, search with regular expressions, and filters for what
+      to ignore.</p>
+
+    <h3 id="three-way-merges">Three-way merges</h3>
+<pre><code>bloody-meld mine.txt base.txt theirs.txt                 # merge into the middle one
+bloody-meld --auto-merge mine.txt base.txt theirs.txt    # start with everything that doesn't conflict merged</code></pre>
+    <p>Automatic merging marks unresolved lines with <code>(??)</code>. Use the arrows between the panes to push a change into
+      the middle, or type there to combine changes. Add <code>--output result.txt</code> to save to a separate file.
+      Automatic merging includes changes to blank lines and the final newline even when <strong>Ignore blank lines</strong>
+      hides them. Recent comparisons remember the merge mode and the output path. If an in-place
+      merge changed the middle file, reopening shows the saved result. If a separate output already
+      exists, saving asks before replacing it.</p>
+
+    <h3 id="version-control">Version control</h3>
+<pre><code>bloody-meld .    # what changed in this working copy</code></pre>
+    <p>Open a file to compare it with the last commit. A file in conflict opens as a three-way merge.
+      Stage and Mark as resolved check all selected Git conflicts before staging anything.
+      They flag leftover markers, including a lone <code>=======</code> divider. Bloody Meld uses the marker width
+      Git recorded in <code>AUTO_MERGE</code> when available, so a change to <code>conflict-marker-size</code> during the merge
+      doesn't hide the original markers.
+      Before a commit from a subfolder, it checks for staged changes outside that folder, including
+      submodule revisions that Git's display settings hide.</p>
+    <p class="warning"><strong>Be careful with a repository that came as an archive or a copied folder.</strong> Its own Git settings can name programs to run, and
+      Git runs them as soon as you open that folder or a file in it, or use <code>conflicts</code> or <code>check</code> there, as it does for
+      <code>git status</code>. The other version control programs have settings like that too. A repository you cloned yourself doesn't
+      bring any along, and comparing two folders (<code>bloody-meld folder1 folder2</code>) doesn't start Git.</p>
+
+    <h3 id="as-gits-diff-and-merge-tool">As Git's diff and merge tool</h3>
+<pre><code>git config --global diff.tool bloody-meld
+git config --global difftool.bloody-meld.cmd 'bloody-meld "$LOCAL" "$REMOTE"'
+git config --global merge.tool bloody-meld
+git config --global mergetool.bloody-meld.cmd 'bloody-meld --auto-merge "$LOCAL" "$BASE" "$REMOTE" --output "$MERGED"'</code></pre>
+    <p><code>git mergetool</code> then starts from the common ancestor in the middle, with everything that doesn't conflict already
+      merged. Save it with Ctrl+S (⌘S) and close the window.</p>
+  </section>
+
+  <section aria-labelledby="agentic-usage">
+    <h2 id="agentic-usage">Agentic usage</h2>
+    <p><strong>Everything is in the program.</strong> Bloody Meld has no skill, plugin or MCP server to install or download. An agent only needs to run
+      <code>bloody-meld</code>, which also tells it what to do, so the instructions always fit the version you have.</p>
+    <p>These commands run in a terminal and don't open a window. <code>conflicts</code> and <code>check</code> leave the working tree
+      and index alone. Both need Git 2.40 or newer.</p>
+
+    <h3 id="let-an-agent-resolve-conflicts">Let an agent resolve conflicts</h3>
+    <p>When a merge, rebase, cherry-pick or revert stops at conflicts, paste this to your agent:</p>
+    <blockquote><p>Run <code>bloody-meld agents</code> and follow it to resolve the conflicts in this repository.</p></blockquote>
+    <p>This is a real session on the <a href="#practise-on-a-sample">sample</a>, shortened to one of its 28 conflicts:</p>
+    <div class="framed">
+      <img src="images/agent.png" width="1800" height="1484" loading="lazy" alt="An agent runs bloody-meld agents, reads the conflict in eternal_conflict.cpp with the commit messages of both sides, and combines both changes. It then runs bloody-meld check, compiles the code, and fixes necromancer.cpp, which Git had merged without a conflict but which no longer compiled.">
+    </div>
+    <p>You can paste that line each time. If you want your agent to remember it, paste this once. It saves a note of a few lines that says
+      to run <code>bloody-meld agents</code>:</p>
+    <blockquote><p>Run <code>bloody-meld agents --skill</code> and save what it prints as a personal skill called bloody-meld.</p></blockquote>
+
+    <h3 id="see-why-each-side-changed">See why each side changed</h3>
+<pre><code>bloody-meld conflicts            # unresolved conflicts and files still waiting for staging
+bloody-meld conflicts feature    # what would conflict if you merged the branch "feature" now
+bloody-meld conflicts --json     # all the details: the three texts, full commit messages and related lines</code></pre>
+    <p>For the file in the pictures above, it prints:</p>
+<pre class="output"><code>Merging feature into main: 28 conflicts in 16 files
+…
+eternal_conflict.cpp#1  both edited, lines 18–22
+  ours    eaacd19 Make every hit do at least 1 damage
+  theirs  1179019 Open Act V and Hell difficulty
+
+…</code></pre>
+
+    <h3 id="check-a-finished-merge">Check a finished merge</h3>
+    <p><code>bloody-meld check</code> compares the result with both sides. Here someone kept only our side, and the bonus for Hell is gone:</p>
+<pre class="output"><code>eternal_conflict.cpp:18  lost: A conflict was resolved without their change
+  -     return hit * HELL_PERCENT / 100;</code></pre>
+    <p>During a merge, <code>conflicts</code> and <code>check</code> read the working file for paths Git still lists as unmerged.
+      Once you remove the last marker in a text file, <code>conflicts --json</code> counts its conflicts as resolved
+      and lists the path in <code>pending</code> until you stage the file or its deletion.
+      After you stage a path, both inspect the staged copy. If you edit it again, <code>check</code> flags the unstaged
+      changes. <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/problems.md#with-git">Compare the two copies</a> before staging again.
+      After the merge, <code>check</code> inspects the merge commit at HEAD.</p>
+    <p>It exits with 0 if it detects no problems, 1 if it finds something to review, and 2 if it cannot check the merge.
+      Review <code>git diff --cached</code> before committing and run the project's tests too.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="practise-on-a-sample">
+    <h2 id="practise-on-a-sample">Practise on a sample</h2>
+<pre><code>bloody-meld playground</code></pre>
+    <p>It makes a small repository that is stopped in the middle of a merge, for you or your agent to finish. The pictures
+      above come from it. The <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/playground.md">guide</a> says what a good result is, so you can see how well it went.</p>
+  </section>
+
+  <section aria-labelledby="build">
+    <h2 id="build">Build</h2>
+    <p>You need <a href="https://github.com/anomalyco/blood#get-started">Blood</a> 0.0.26 or newer.</p>
+<pre><code>make            # builds ./bloody-meld
+make install    # copies it to ~/.local/bin (change with PREFIX=/usr/local);
+                # on Linux, adds it to the applications menu too
+make app        # macOS only: builds "build/Bloody Meld.app"
+make check      # type-checks and runs the tests
+make dist       # packs the download for this system in build/dist, as a release does
+make bench      # macOS only: measures it against Meld, see docs/benchmarks.md</code></pre>
+    <p><code>make install</code> also adds <code>bmeld</code>, a shorter name for the same command: <code>bmeld old.txt new.txt</code>. If something goes
+      wrong, see the <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/problems.md">common problems</a>.</p>
+    <p><strong>macOS</strong> needs version 15 or newer, and the Xcode Command Line Tools, 16.3 or newer.</p>
+    <p><strong>Linux</strong> needs Clang 19 or newer, a Vulkan driver, and these packages (Debian and Ubuntu names):</p>
+<pre><code>sudo apt install clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
+  libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev mesa-vulkan-drivers</code></pre>
+    <p>It also needs <a href="https://github.com/gfx-rs/wgpu-native/releases">wgpu-native</a> v29. Unpack a release and
+      copy its <code>include</code> files to <code>/usr/local/include</code> and <code>lib/libwgpu_native.so</code> to <code>/usr/local/lib</code>, then
+      run <code>sudo ldconfig</code>.</p>
+    <p>To choose files in a dialog on Linux, install <code>zenity</code> or <code>kdialog</code>. Without them you can type or paste
+      paths.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="motivation">
+    <h2 id="motivation">Motivation</h2>
+    <p>I'm a fan of the original project, and that's why I've been fighting to have <a href="https://gist.github.com/p1nox/6102015">Meld on my Mac since 2013</a>. You can see all the fixes and tweaks of the past <a href="https://gist.github.com/p1nox/6102015/revisions">13+ years</a> in the gist's history. Meld has been my favorite merge tool since the beginning, and I'm grateful to the people who kept bringing it to Mac. A special shout-out to <a href="https://gitlab.com/dehesselle">@dehesselle</a> for maintaining the <a href="https://gitlab.com/dehesselle/meld_macos">macOS version of Meld</a>.</p>
+    <p>In these times of "code gen abundance" and occasional promotions from AI providers, I had the idea of rewriting it in Blood. Because why not, even if <a href="https://x.com/thekitze/status/2137107194650698108">Tampon</a> is on the way? 😂. Why the aesthetics? <a href="https://youtu.be/0SSYzl9fXOQ?t=155">"Blood is the key!"</a> + <a href="https://diablo.fandom.com/wiki/Eternal_Conflict">Eternal Conflict</a> = <a href="https://en.wikipedia.org/wiki/Diablo_(series)">Diablo</a> and <a href="https://meldmerge.org/">Meld</a>, the circle is complete 👹🩸🔀.</p>
+  </section>
+
+  <section aria-labelledby="not-here-yet">
+    <h2 id="not-here-yet">Not here yet</h2>
+    <ul>
+      <li><strong>Windows.</strong> Bloody Meld runs on macOS and Linux only.</li>
+      <li><strong>From Meld:</strong> dropping files on the window, translations, and remembering a maximised window.</li>
     </ul>
+    <p>The <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/parity.md">checklist</a> compares every feature with Meld's. The <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/design.md">design notes</a>
+      explain the icon and interface choices, and the <a href="https://github.com/p1nox/bloody-meld/blob/main/docs/plan.md">plan</a> has what comes next. To help, start with
+      <a href="https://github.com/p1nox/bloody-meld/blob/main/CONTRIBUTING.md">contributing</a>.</p>
   </section>
 </main>
 <footer>
-  <p>Bloody Meld is free software under the <a href="https://github.com/p1nox/bloody-meld/blob/main/COPYING">GNU GPL, version 2 or later</a>.
-    It is based on <a href="https://gitlab.gnome.org/GNOME/meld">Meld</a> and written in <a href="https://github.com/anomalyco/blood">Blood</a>.
-    The headings are set in Cinzel, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+  <div class="pyre">
+    <svg class="fire back" viewBox="0 0 56 58" width="168" height="174" aria-hidden="true" shape-rendering="crispEdges">
+    <g class="f1" style="animation-duration:0.6s;animation-delay:-0.3s"><rect x="0" y="49" width="4" height="13"/><rect x="1" y="43" width="2" height="6"/><rect x="2" y="40" width="1" height="3"/></g>
+    <g class="f1" style="animation-duration:0.6s;animation-delay:-0.4s"><rect x="4" y="46" width="4" height="16"/><rect x="5" y="38" width="2" height="8"/><rect x="6" y="33" width="1" height="5"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.1s"><rect x="8" y="43" width="4" height="19"/><rect x="9" y="33" width="2" height="10"/><rect x="10" y="28" width="1" height="5"/></g>
+    <g class="f1" style="animation-duration:0.8s;animation-delay:-0.4s"><rect x="12" y="39" width="4" height="23"/><rect x="13" y="26" width="2" height="13"/><rect x="13" y="19" width="1" height="7"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.4s"><rect x="16" y="34" width="4" height="28"/><rect x="17" y="18" width="2" height="16"/><rect x="17" y="10" width="1" height="8"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="20" y="33" width="4" height="29"/><rect x="21" y="16" width="2" height="17"/><rect x="21" y="8" width="1" height="8"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.4s"><rect x="24" y="35" width="4" height="27"/><rect x="25" y="19" width="2" height="16"/><rect x="25" y="12" width="1" height="7"/></g>
+    <g class="f1" style="animation-duration:0.6s;animation-delay:-0.3s"><rect x="28" y="32" width="4" height="30"/><rect x="29" y="14" width="2" height="18"/><rect x="30" y="6" width="1" height="8"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.3s"><rect x="32" y="35" width="4" height="27"/><rect x="33" y="19" width="2" height="16"/><rect x="34" y="11" width="1" height="8"/></g>
+    <g class="f1" style="animation-duration:0.8s;animation-delay:-0.2s"><rect x="36" y="36" width="4" height="26"/><rect x="37" y="21" width="2" height="15"/><rect x="38" y="13" width="1" height="8"/></g>
+    <g class="f1" style="animation-duration:0.7s;animation-delay:-0.2s"><rect x="40" y="37" width="4" height="25"/><rect x="41" y="23" width="2" height="14"/><rect x="41" y="16" width="1" height="7"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="44" y="41" width="4" height="21"/><rect x="45" y="30" width="2" height="11"/><rect x="46" y="24" width="1" height="6"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.3s"><rect x="48" y="45" width="4" height="17"/><rect x="49" y="36" width="2" height="9"/><rect x="49" y="32" width="1" height="4"/></g>
+    <g class="f1" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="52" y="49" width="4" height="13"/><rect x="53" y="43" width="2" height="6"/><rect x="54" y="40" width="1" height="3"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.1s"><rect x="4" y="49" width="4" height="13"/><rect x="5" y="43" width="2" height="6"/><rect x="5" y="39" width="1" height="4"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.3s"><rect x="8" y="45" width="4" height="17"/><rect x="9" y="36" width="2" height="9"/><rect x="9" y="31" width="1" height="5"/></g>
+    <g class="f2" style="animation-duration:0.5s;animation-delay:-0.3s"><rect x="12" y="42" width="4" height="20"/><rect x="13" y="31" width="2" height="11"/><rect x="14" y="25" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.7s;animation-delay:-0.2s"><rect x="16" y="41" width="4" height="21"/><rect x="17" y="29" width="2" height="12"/><rect x="17" y="23" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.0s"><rect x="20" y="41" width="4" height="21"/><rect x="21" y="30" width="2" height="11"/><rect x="22" y="24" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.1s"><rect x="24" y="37" width="4" height="25"/><rect x="25" y="23" width="2" height="14"/><rect x="25" y="16" width="1" height="7"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.0s"><rect x="28" y="38" width="4" height="24"/><rect x="29" y="24" width="2" height="14"/><rect x="29" y="17" width="1" height="7"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.4s"><rect x="32" y="38" width="4" height="24"/><rect x="33" y="24" width="2" height="14"/><rect x="33" y="18" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.1s"><rect x="36" y="41" width="4" height="21"/><rect x="37" y="30" width="2" height="11"/><rect x="37" y="24" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.3s"><rect x="40" y="43" width="4" height="19"/><rect x="41" y="33" width="2" height="10"/><rect x="41" y="27" width="1" height="6"/></g>
+    <g class="f2" style="animation-duration:0.7s;animation-delay:-0.2s"><rect x="44" y="45" width="4" height="17"/><rect x="45" y="36" width="2" height="9"/><rect x="45" y="31" width="1" height="5"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.1s"><rect x="48" y="48" width="4" height="14"/><rect x="49" y="41" width="2" height="7"/><rect x="49" y="38" width="1" height="3"/></g>
+    <rect class="ember" x="14" y="26" width="1" height="1" style="animation-delay:-0.00s"/>
+    <rect class="ember" x="21" y="26" width="1" height="1" style="animation-delay:-0.37s"/>
+    <rect class="ember" x="27" y="26" width="1" height="1" style="animation-delay:-0.74s"/>
+    <rect class="ember" x="33" y="26" width="1" height="1" style="animation-delay:-1.11s"/>
+    <rect class="ember" x="40" y="26" width="1" height="1" style="animation-delay:-1.48s"/>
+    <rect class="ember" x="24" y="26" width="1" height="1" style="animation-delay:-1.85s"/>
+    <rect class="ember" x="31" y="26" width="1" height="1" style="animation-delay:-2.22s"/>
+    </svg>
+    <img class="cinder" src="images/cinder-8bit.svg" width="96" height="96" alt="Cinder, the Bloody Meld icon, in 8-bit, in flames">
+    <svg class="fire front" viewBox="0 0 56 58" width="168" height="174" aria-hidden="true" shape-rendering="crispEdges">
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.0s"><rect x="6" y="54" width="4" height="8"/><rect x="7" y="52" width="2" height="2"/><rect x="7" y="50" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.7s;animation-delay:-0.0s"><rect x="10" y="53" width="4" height="9"/><rect x="11" y="50" width="2" height="3"/><rect x="12" y="48" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="14" y="52" width="4" height="10"/><rect x="15" y="48" width="2" height="4"/><rect x="16" y="46" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.7s;animation-delay:-0.0s"><rect x="18" y="52" width="4" height="10"/><rect x="19" y="48" width="2" height="4"/><rect x="19" y="46" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.1s"><rect x="22" y="52" width="4" height="10"/><rect x="23" y="48" width="2" height="4"/><rect x="24" y="45" width="1" height="3"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.3s"><rect x="26" y="51" width="4" height="11"/><rect x="27" y="46" width="2" height="5"/><rect x="27" y="43" width="1" height="3"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.1s"><rect x="30" y="51" width="4" height="11"/><rect x="31" y="47" width="2" height="4"/><rect x="32" y="44" width="1" height="3"/></g>
+    <g class="f2" style="animation-duration:0.6s;animation-delay:-0.4s"><rect x="34" y="52" width="4" height="10"/><rect x="35" y="48" width="2" height="4"/><rect x="35" y="45" width="1" height="3"/></g>
+    <g class="f2" style="animation-duration:0.5s;animation-delay:-0.3s"><rect x="38" y="52" width="4" height="10"/><rect x="39" y="48" width="2" height="4"/><rect x="40" y="46" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="42" y="53" width="4" height="9"/><rect x="43" y="50" width="2" height="3"/><rect x="43" y="48" width="1" height="2"/></g>
+    <g class="f2" style="animation-duration:0.8s;animation-delay:-0.1s"><rect x="46" y="54" width="4" height="8"/><rect x="47" y="52" width="2" height="2"/><rect x="48" y="50" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.6s;animation-delay:-0.2s"><rect x="14" y="55" width="4" height="7"/><rect x="15" y="53" width="2" height="2"/><rect x="16" y="52" width="1" height="1"/></g>
+    <g class="f3" style="animation-duration:0.6s;animation-delay:-0.1s"><rect x="18" y="54" width="4" height="8"/><rect x="19" y="52" width="2" height="2"/><rect x="19" y="50" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.6s;animation-delay:-0.2s"><rect x="22" y="54" width="4" height="8"/><rect x="23" y="52" width="2" height="2"/><rect x="23" y="50" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.5s;animation-delay:-0.0s"><rect x="26" y="54" width="4" height="8"/><rect x="27" y="51" width="2" height="3"/><rect x="27" y="49" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.5s;animation-delay:-0.1s"><rect x="30" y="54" width="4" height="8"/><rect x="31" y="52" width="2" height="2"/><rect x="32" y="50" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.6s;animation-delay:-0.2s"><rect x="34" y="55" width="4" height="7"/><rect x="35" y="53" width="2" height="2"/><rect x="36" y="51" width="1" height="2"/></g>
+    <g class="f3" style="animation-duration:0.7s;animation-delay:-0.3s"><rect x="38" y="55" width="4" height="7"/><rect x="39" y="53" width="2" height="2"/><rect x="39" y="52" width="1" height="1"/></g>
+    </svg>
+  </div>
+  <h2 id="licence">Licence</h2>
+  <p>Copyright © 2026 Raul Pino, and the Meld authors for the parts ported from Meld.</p>
+  <p>GPL version 2 or later, like Meld, whose design, colours and merge rules this program follows. See
+    <a href="https://github.com/p1nox/bloody-meld/blob/main/COPYING">COPYING</a>. Parts of Blood are included under
+    <a href="https://github.com/p1nox/bloody-meld/tree/main/packaging/licenses/blood">their own licences</a>.</p>
+  <p>Bloody Meld is not affiliated with Meld or GNOME.</p>
+  <p>The Meld icon above is by the GNOME Design Team
+    (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), and the Blood icon comes from
+    <a href="https://github.com/anomalyco/blood">Blood</a> (MIT). The headings are set in Cinzel, under the
+    <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+  <p>The angels and demons in the sample are a homage to Diablo II. Its code is made up and doesn't come from the game. Diablo is a
+    trademark of Blizzard Entertainment, which has nothing to do with this project.</p>
 </footer>
 <script>
-  // Without a clipboard, the button stays hidden and the command can still be selected.
-  const copy = document.getElementById("copy");
+  // A Copy button on every command and prompt, but not on output. Without a clipboard there are none, and the text
+  // can still be selected.
   if (navigator.clipboard) {
-    copy.hidden = false;
-    copy.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(document.getElementById("command").textContent);
-      copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
-    });
+    for (const block of document.querySelectorAll("pre:not(.output), blockquote")) {
+      const wrap = document.createElement("div");
+      wrap.className = "copyable";
+      block.replaceWith(wrap);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Copy";
+      button.setAttribute("aria-live", "polite");
+      button.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(block.textContent.trim());
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 2000);
+      });
+      wrap.append(block, button);
+    }
   }
 </script>
 </body>

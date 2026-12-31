@@ -4,7 +4,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: [site/**, docs/images/**, packaging/bloody-meld.png, assets/logos/cinder-8bit.svg, Makefile, .github/workflows/site.yml]
+    paths: [site/**, docs/images/**, packaging/bloody-meld.png, assets/logos/cinder-8bit.svg, assets/icons/**, Makefile, .github/workflows/site.yml]
   workflow_dispatch:
 permissions:
   contents: read

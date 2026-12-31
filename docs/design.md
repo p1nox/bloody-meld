@@ -75,14 +75,19 @@ of version output, errors and data intended for scripts.
 
 ## The website
 
-The [website](../site/index.html) is dark fantasy, after Cinder rather than after the app's window: dark stone,
-bronze frames, and gold headings in Cinzel, an open font that comes with the site. It has no light theme, because
-the look is a dark one. It is our own: no fonts, pictures or logos from a game.
+The [website](../site/index.html) is grim and dark, after Cinder rather than after the app's window: near-black
+stone, bone-white headings in spaced capitals, and thin blood-red rules, with sharp corners. The headings are in
+Cinzel, an open font that comes with the site. It has no light theme, because the look is a dark one. It is our
+own: no fonts, pictures or logos from a game.
 
-- Cinder glows red at the top. Otherwise red is only for conflicts, as in the app, so links and buttons are gold
-  and bronze, and the legend of the colours of changes uses the app's dark fills with words that say what each means.
-- The features are framed like the tooltips of loot: the name in gold, what each does in blue.
-- Nothing moves for decoration. Visitors who ask for less motion see the last picture of the animation.
+- Red is the colour of the frame: rules, marks and the button's border. Links are bone-white with a red underline,
+  so they read as links without colour too.
+- It says what the README says, in the same order, so the two don't drift apart.
+- Every command and prompt has a Copy button; output has none.
+- In the footer the 8-bit Cinder is in flames: pixel fire behind it and over its lower part, jumping in whole
+  pixels, with embers that rise, and its light wavers over the whole footer like a candle's. It is the only thing
+  that moves for decoration. Visitors who ask for less motion see the fire and its light still, and the last
+  picture of the animation.
 
 ## Future decisions
 

@@ -14,7 +14,7 @@ Bugs, ideas and changes are welcome. The [plan](docs/plan.md) says what comes ne
 | `python3 tests/breaks.py` | Breaks copies of the code and lists the breaks that no test notices. It takes several minutes | To find what isn't tested |
 | `make bench` | Measures it against Meld for Mac: see the [benchmark guide](docs/benchmarks.md) | Before a release that changes how files are read, compared or drawn |
 | `make animation` | Records the animation in the README and on the website, in the Linux container. Copy `resolve.gif` and `resolve.png` from `build/linux` to `docs/images` | When the window looks different |
-| `make site` | Puts the [website](site/) together in `build/site`, to open in a browser. GitHub publishes it on every change to `main` | When you change the page, or the numbers or pictures it shows |
+| `make site` | Puts the [website](site/) together in `build/site`, to open in a browser. GitHub publishes it on every change to `main` | When you change the page or the README, or the pictures it shows |
 
 Run one test, or a group, with `blood test -k 'part of its name'`. When `make check-linux` finds a problem in the window, there is
 a picture of it in `build/linux`.

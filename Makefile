@@ -91,8 +91,9 @@ site:
 	rm -rf build/site
 	mkdir -p build/site/images
 	cp -R site/index.html site/style.css site/fonts build/site/
-	cp docs/images/resolve.gif docs/images/resolve.png docs/images/merge-dark.png \
-		docs/images/social-preview.png packaging/bloody-meld.png assets/logos/cinder-8bit.svg build/site/images/
+	cp docs/images/resolve.gif docs/images/resolve.png docs/images/merge-dark.png docs/images/agent.png \
+		docs/images/social-preview.png packaging/bloody-meld.png assets/logos/cinder-8bit.svg \
+		assets/icons/meld.svg assets/icons/blood.svg build/site/images/
 	# Every file the page names is there.
 	for f in $$(grep -o -E '(src|srcset|href)="[^":#]+"' site/index.html | cut -d'"' -f2); do \
 		test -e "build/site/$$f" || { echo "site: $$f is missing"; exit 1; }; done

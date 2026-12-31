@@ -279,13 +279,13 @@ and Linux on Intel/AMD with `make dist`, and publishes them with `SHA256SUMS.txt
 ## 6. A website
 
 Done: one page in [site/](../site/index.html) for people who haven't heard of Bloody Meld, at
-`p1nox.github.io/bloody-meld`. It has what it does, the install command, the animation, a screenshot in the
-dark theme, the benchmark, and links to the documentation.
+`p1nox.github.io/bloody-meld`. It says what the README says, with a screenshot in the dark theme in place of the
+light one, and links to the documentation on GitHub.
 
 - It is plain HTML and CSS, with no build step: `make site` puts it together with its pictures in `build/site`, and
   [a workflow](../.github/workflows/site.yml) publishes that on every change to `main`.
-- Its look is dark fantasy, after Cinder: see [the design notes](design.md#the-website).
-- When the benchmark is measured again, change its numbers on the page too.
+- Its look is grim and dark, after Cinder: see [the design notes](design.md#the-website).
+- When the README changes, change the page too.
 
 ## 7. Windows
 
