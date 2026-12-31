@@ -19,9 +19,9 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Question | Answer today |
 |---|---|
 | macOS | Builds and passes all tests on Apple silicon. Needs macOS 15 or newer. Intel Macs are untested. |
-| Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
+| Linux | Builds, passes all tests and works in a real window with X11, on ARM and Intel/AMD, on GitHub's machines. The downloads start on Ubuntu 22.04, Debian 12 and newer. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
-| Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it). |
+| Published | [0.0.1](https://github.com/p1nox/bloody-meld/releases/tag/v0.0.1), on 31 December 2026, for macOS on Apple silicon and Linux on ARM and Intel/AMD. It installs with [one command](../README.md#install), and the tests run on GitHub for every change. |
 | Tests | 202 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
