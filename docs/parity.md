@@ -1,7 +1,7 @@
 # Parity with Meld
 
 What Meld does, taken from its source, and what Bloody Meld does today.
-`[x]` works and is tested. `[ ]` is [for later](plan.md#8-later). What is missing and what we do differently is explained at the end.
+`[x]` works and is tested. `[ ]` is [not done yet](#not-done). What is missing and what we do differently is explained at the end.
 
 ## Comparing files
 

@@ -21,7 +21,7 @@ around the drop so it stays distinct from the red arms.
 The pixel version simplifies the bevels so the spiral survives at small sizes. Check both
 versions on light and dark backgrounds at the size people will actually see. Recent versions of
 macOS add a light grey tile behind the icon; whether to change that is
-[still open](plan.md#decisions-needed).
+[still open](roadmap.md#decisions-needed).
 
 ## The comparison window
 

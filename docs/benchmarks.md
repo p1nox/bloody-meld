@@ -1,7 +1,7 @@
 # Benchmarks
 
 How to measure Bloody Meld against Meld for Mac, so that the numbers we publish are fair and anyone can repeat
-them. This is step 5a of the [plan](plan.md#5-release-it).
+them.
 
 `make bench` does all of this: it packs the download for this Mac (`make dist`), builds the timer, makes the
 test files, and writes the table to `build/bench/results.md`. Meld is expected in `/Applications/Meld.app`; another

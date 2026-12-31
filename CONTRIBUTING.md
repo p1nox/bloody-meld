@@ -1,6 +1,6 @@
 # Contributing
 
-Bugs, ideas and changes are welcome. The [plan](docs/plan.md) says what comes next, and the
+Bugs, ideas and changes are welcome. The [roadmap](docs/roadmap.md) says what comes next, and the
 [checklist](docs/parity.md) what Meld does that we don't. For something big, open an issue first.
 
 ## Build and test

@@ -262,7 +262,7 @@ In these times of "code gen abundance" and occasional promotions from AI provide
 - **From Meld:** dropping files on the window, translations, and remembering a maximised window.
 
 The [checklist](docs/parity.md) compares every feature with Meld's. The [design notes](docs/design.md)
-explain the icon and interface choices, and the [plan](docs/plan.md) has what comes next. To help, start with
+explain the icon and interface choices, and the [roadmap](docs/roadmap.md) has what comes next. To help, start with
 [contributing](CONTRIBUTING.md).
 
 ## Licence
@@ -270,7 +270,8 @@ explain the icon and interface choices, and the [plan](docs/plan.md) has what co
 Copyright © 2026 Raul Pino, and the Meld authors for the parts ported from Meld.
 
 GPL version 2 or later, like Meld, whose design, colours and merge rules this program follows. See
-[COPYING](COPYING). Parts of Blood are included under [their own licences](packaging/licenses/blood).
+[COPYING](COPYING). Parts of Blood are included under [their own licences](packaging/licenses/blood), and the Linux downloads include
+[wgpu-native](packaging/linux/wgpu-native-licenses) (MIT or Apache 2.0).
 
 Bloody Meld is not affiliated with Meld or GNOME.
 
