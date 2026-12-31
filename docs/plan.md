@@ -254,8 +254,8 @@ The review still didn't cover most of the window code, or Blood's libraries.
   in the README. Blood has no build for Intel Macs, so those aren't tested.
 - Done: a [changelog](../CHANGELOG.md), a form for reporting bugs, and a [security page](../SECURITY.md).
 - Done: the README shows a conflict being resolved, recorded in the Linux container with `make animation`.
-- Left, in GitHub's settings, which need the owner: a description, topics and a preview image for shared links, and
-  turning on private vulnerability reporting, which the security page points to.
+- Left, in GitHub's settings, which need the owner: a description, topics, the preview image for shared links
+  (`docs/images/social-preview.png`, 1280 × 640), and turning on private vulnerability reporting, which the security page points to.
 
 **5d. Publish the builds.** Done: pushing a tag such as `v0.0.1` runs the [release
 workflow](../.github/workflows/release.yml). It tests again, builds a download for macOS on Apple silicon, Linux on ARM
