@@ -38,8 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh |
 
 It installs `bloody-meld` and the shorter `bmeld` to `~/.local/bin`, without sudo. Run it again to update.
 
-You can also download a release from the [releases page](https://github.com/p1nox/bloody-meld/releases), or
-[build it](#build).
+You can also download a release from the [releases page](https://github.com/p1nox/bloody-meld/releases), or [build it](#build). To use it with `git difftool` and `git mergetool`, see [As Git's diff and merge tool](#as-gits-diff-and-merge-tool).
 
 ## Features
 
@@ -78,7 +77,7 @@ the screen. The median of 5 runs:
 
 The app is 5.1 MB, against Meld's 141 MB. In 2,000 random merges, wherever Git merged cleanly, Bloody Meld gave
 the same result. The [benchmark guide](docs/benchmarks.md#results) has how it was measured, the fastest and slowest
-runs, and what to keep in mind. Run it yourself with `make bench`.
+runs, and what to keep in mind. Run it yourself with `make bench`. Either way take it as a grain of salt, as with any benchmark.
 
 ## Traditional usage
 
