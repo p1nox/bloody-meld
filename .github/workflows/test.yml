@@ -1,0 +1,30 @@
+# The tests, on every push and pull request: macOS on Apple silicon, and Linux on ARM and on Intel/AMD.
+# Blood has no build for Intel Macs, so they aren't tested.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh packaging/blood.sh && echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: make check
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      # Builds in a container and uses a real window, with real keys.
+      - run: make check-linux
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.runner }}
+          path: build/linux

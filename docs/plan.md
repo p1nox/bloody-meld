@@ -9,8 +9,8 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [1. Catch up with Meld](#1-catch-up-with-meld) | Done | Three things, [for later](#8-later) |
 | [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
-| [4. Documentation](#4-documentation) | Done | How to install with the script, after step 5 |
-| [5. Release it](#5-release-it) | Not started | Everything, starting with the [benchmarks](benchmarks.md) |
+| [4. Documentation](#4-documentation) | Done | Nothing |
+| [5. Release it](#5-release-it) | Done | Settings on GitHub that need the owner |
 | [6. A website](#6-a-website) | Not started | Needs step 5 |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
@@ -22,7 +22,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | Linux | Builds, passes all tests and works in a real window on ARM with X11. On Intel/AMD it was only tried in an emulator, where it works too. Wayland is untested. |
 | Windows | Doesn't work yet. See [step 7](#7-windows). |
 | Published | No. The GitHub repository is public but empty, and there is no release or automatic testing. See [step 5](#5-release-it). |
-| Tests | 200 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
+| Tests | 202 pass on macOS and Linux, including the window code. On Linux, a real window is tested too. See [step 3](#3-close-the-gaps-in-the-tests). |
 | Missing from Meld | Dropping files on the window, translations, and remembering a maximised window. See [step 8](#8-later). |
 
 ## 1. Catch up with Meld
@@ -224,59 +224,56 @@ Done:
 - [common problems](problems.md), with the messages that the program really prints;
 - [how to contribute](../CONTRIBUTING.md): the tests, how the code is arranged, and what came from Meld.
 
-Still missing: how to install with the script, after step 5.
+With step 5 came [how to install it](../README.md#install) with one command, and [how to release](../CONTRIBUTING.md#releasing).
 
 ## 5. Release it
 
-**5a. Measure it against Meld.** Compare opening time, memory and size with Meld for Mac. The
-[benchmark guide](benchmarks.md) says how to do it fairly.
+**5a. Measure it against Meld.** Done: `make bench` packs the download, times both programs with a timer written
+for this project, and writes the table. The [results](benchmarks.md#results) are in the guide and the README.
+Measure the published build again before announcing it, if anything changed since.
 
-- Write `make bench`: the test files, the timer and the table of results.
-- Run it, look at the pictures it saves, and put the results in the guide and the README.
-- Measure the published build again before announcing it, if anything changed since.
+On the way, the timer learnt two things: Meld can stop drawing for many seconds while it computes, so a still
+picture isn't the end until the processes are idle too, and a fresh home folder on every run makes Meld rebuild its
+font cache each time, so each program keeps one for the whole benchmark.
 
-**5b. Finish the security review** of 29 December 2026. It didn't cover most of the window code, or Blood's libraries.
-What it found in copying files and in opening them on a Mac is fixed. Still to do:
+**5b. Finish the security review** of 29 December 2026. Done:
 
-- Say so when saving a file, or moving it to the trash, goes through a link that leads out of the folder. Copying does.
-- Keep the lists of recent comparisons and commit messages readable only by the user.
-- Take control characters out of error messages in the terminal, as `conflicts` and `check` do for what they print.
-- Check the Blood installer in `tests/linux/Dockerfile` against a checksum, as is done for wgpu-native.
+- Saving a file opened from a folder comparison, and moving to the trash from a folder or a version control tab,
+  ask first when a link leads out of the folder, and say where it goes. Copying already did.
+- The lists of recent comparisons and commit messages are readable only by the user.
+- Errors in the terminal go through the same filter as `conflicts` and `check`, so they can't carry terminal codes.
+- `packaging/blood.sh` installs Blood with a checksum for the installer and for the toolchain. The Linux tests, the
+  automatic tests and the release builds all use it.
+
+The review still didn't cover most of the window code, or Blood's libraries.
 
 **5c. Put the project online.**
 
-- Push to GitHub (`p1nox/bloody-meld`). The repository is public already, but empty.
-- Run the tests automatically on macOS and Linux for every change, on both ARM and Intel/AMD. On Linux that is
-  `make check-linux`. Show the result as a badge in the README.
-- Give the repository a description, topics, and a preview image for shared links.
-- Add a changelog, a form for reporting bugs, and a security page that says how to report a problem privately.
-- Add a short animation of a conflict being resolved to the README.
+- Done: the tests run on every change, on macOS with Apple silicon and on Linux on ARM and Intel/AMD, with a badge
+  in the README. Blood has no build for Intel Macs, so those aren't tested.
+- Done: a [changelog](../CHANGELOG.md), a form for reporting bugs, and a [security page](../SECURITY.md).
+- Done: the README shows a conflict being resolved, recorded in the Linux container with `make animation`.
+- Left, in GitHub's settings, which need the owner: a description, topics and a preview image for shared links, and
+  turning on private vulnerability reporting, which the security page points to.
 
-**5d. Publish the builds.** Tag a version, and have the automatic builds attach one download each for macOS on
-Apple silicon, Linux on ARM and Linux on Intel/AMD, with a file of checksums.
+**5d. Publish the builds.** Done: pushing a tag such as `v0.0.1` runs the [release
+workflow](../.github/workflows/release.yml). It tests again, builds a download for macOS on Apple silicon, Linux on ARM
+and Linux on Intel/AMD with `make dist`, and publishes them with `SHA256SUMS.txt`, not as a pre-release.
 
-- Put `COPYING` and `packaging/licenses` in each download, and link to the source of that version next to it: the
-  GPL asks for both.
-- Put `wgpu-native` and its licence in the Linux downloads, because few people have it. Our program looks for it in
-  `/usr/local/lib`, so the release build must also look next to itself.
-- Build the Linux downloads on the oldest system we want to support. A program built with a newer glibc doesn't
-  start on an older one.
+- Each download has `COPYING`, the licences, and `SOURCE.txt` with a link to the source of that version.
+- The Linux downloads have `libwgpu_native.so` and its licence, and the program looks next to itself first.
+- They are built on Ubuntu 22.04, with glibc 2.35, so they start on Ubuntu 22.04, Debian 12 and newer systems.
+  Built on Debian 13 they needed glibc 2.38.
 
-**5e. Install with one command**, as [Ollama](https://ollama.com/download) does:
+**5e. Install with one command.** Done: [install.sh](../install.sh) and the [README](../README.md#install).
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/p1nox/bloody-meld/main/install.sh | sh
-```
-
-- `install.sh` picks the download for the system, verifies its checksum, and installs to `~/.local/bin` without
-  `sudo`, with `bmeld` as the shorter name. Running it again updates.
-- It stops with a clear message on a system we don't support, and says so when `~/.local/bin` isn't in `PATH` or,
-  on Linux, when there is no Vulkan driver.
-- Its code is in a function that is called on the last line, so half a download does nothing.
-- It uses GitHub's link to the latest release, which skips anything marked as a pre-release. Don't mark 0.0.1 as one.
-- On a Mac it installs the command only at first. macOS doesn't block it, because `curl` doesn't mark files as
-  downloaded, as browsers do.
-- Test it on a clean Mac and in clean Linux containers. Then put it in the README.
+- It picks the download, checks its checksum, and installs to `~/.local/bin` as `bloody-meld` and `bmeld`, without
+  `sudo`. Running it again updates.
+- It stops with a clear message on an Intel Mac, a system other than macOS and Linux, Linux without glibc 2.35, and
+  a download that doesn't match its checksum. It says when `~/.local/bin` isn't in `PATH`, and when Linux has no
+  Vulkan driver.
+- `tests/linux/install-test.sh` tries it in a clean container; the release workflow runs it on Ubuntu 22.04. It was
+  tried on Ubuntu 22.04 and 24.04 and Debian 12 on ARM, and on this Mac.
 
 ## 6. A website
 
@@ -323,6 +320,6 @@ Installing with Homebrew also comes later, with the downloads from step 5:
 
 - **The icon on a Mac.** Recent versions of macOS put Cinder on a light grey tile, as they do with every icon
   that doesn't fill their rounded square. Keep that, or make a Mac version with its own dark background.
-- **The app for the Dock.** Should `install.sh` also install `Bloody Meld.app` on a Mac? The plan is the command only at first.
+- **The app for the Dock.** Should `install.sh` also install `Bloody Meld.app` on a Mac? It installs the command only, for now.
 - **An Apple Developer account**, needed only for an app that people download in a browser or with a Homebrew cask.
   macOS blocks those unless they are signed and notarised. The install script doesn't need it.

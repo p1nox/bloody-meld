@@ -1,20 +1,30 @@
 PREFIX ?= $(HOME)/.local
 APP = build/Bloody Meld.app
+VERSION = $(shell sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)
+SYSTEM = $(shell uname -s | sed 's/Darwin/macos/;s/Linux/linux/')-$(shell uname -m | sed 's/aarch64/arm64/')
+DIST = build/dist/bloody-meld-$(VERSION)-$(SYSTEM)
+WGPU ?= /usr/local/lib
 
 bloody-meld: package.blood package.lock $(wildcard src/*.blood native/*)
 	blood build -o bloody-meld
 
-.PHONY: check check-linux install app clean
+.PHONY: check check-linux animation install app dist dist-linux bench clean
 check: bloody-meld
 	blood check
-	blood test
+	blood test --skip-tag bench
 	sh tests/program.sh
 
 # The same on Linux, in a container, and then a real window with real keys.
 check-linux:
 	mkdir -p build/linux
-	docker build -t bloody-meld-linux - < tests/linux/Dockerfile
+	docker build -t bloody-meld-linux -f tests/linux/Dockerfile packaging
 	docker run --rm --init -v "$(CURDIR):/src:ro" -v "$(CURDIR)/build/linux:/out" bloody-meld-linux
+
+# The animation in the README, recorded in the same container.
+animation:
+	mkdir -p build/linux
+	docker build -t bloody-meld-linux -f tests/linux/Dockerfile packaging
+	docker run --rm --init -v "$(CURDIR):/src:ro" -v "$(CURDIR)/build/linux:/out" bloody-meld-linux bash /src/tests/linux/animation.sh
 
 install: bloody-meld
 	install -d "$(DESTDIR)$(PREFIX)/bin"
@@ -44,6 +54,37 @@ app: bloody-meld
 	cp COPYING "$(APP)/Contents/Resources/COPYING"
 	cp -R packaging/licenses "$(APP)/Contents/Resources/licenses"
 	codesign --force --sign - "$(APP)"
+
+# The download for this system, as a release publishes it: the program, its licences, and on Linux the
+# graphics library that few systems have.
+dist: bloody-meld
+	rm -rf "$(DIST)" "$(DIST).tar.gz"
+	mkdir -p "$(DIST)"
+	cp bloody-meld COPYING "$(DIST)/"
+	cp -R packaging/licenses "$(DIST)/licenses"
+	printf 'Bloody Meld %s is free software under the GNU GPL, version 2 or later (see COPYING).\nIts source code: https://github.com/p1nox/bloody-meld/tree/v%s\n' "$(VERSION)" "$(VERSION)" > "$(DIST)/SOURCE.txt"
+ifeq ($(shell uname),Linux)
+	cp "$(WGPU)/libwgpu_native.so" "$(DIST)/"
+	# Its own folder first, where this copy is. Blood can't ask for that itself.
+	patchelf --set-rpath '$$ORIGIN:$(WGPU)' "$(DIST)/bloody-meld"
+	cp -R packaging/linux/wgpu-native-licenses "$(DIST)/licenses/wgpu-native"
+	cp packaging/bloody-meld.desktop packaging/bloody-meld.png "$(DIST)/"
+endif
+	tar -czf "$(DIST).tar.gz" -C build/dist "$(notdir $(DIST))"
+
+# The Linux download for this machine's processor, built on the oldest system it supports.
+dist-linux:
+	mkdir -p build/dist
+	docker build -t bloody-meld-dist -f packaging/linux/Dockerfile packaging
+	docker run --rm -v "$(CURDIR):/src:ro" -v "$(CURDIR)/build/dist:/out" bloody-meld-dist
+
+# Bloody Meld against Meld for Mac: see docs/benchmarks.md.
+MELD ?= /Applications/Meld.app
+bench: dist
+	mkdir -p build/bench
+	swiftc -O -parse-as-library -o build/bench/timer tests/bench/timer.swift
+	# Keeps the screen on: a locked screen can't be recorded.
+	caffeinate -d python3 -u tests/bench/bench.py "$(DIST)" "$(MELD)"
 
 clean:
 	rm -rf build bloody-meld

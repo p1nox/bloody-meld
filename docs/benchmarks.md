@@ -3,7 +3,9 @@
 How to measure Bloody Meld against Meld for Mac, so that the numbers we publish are fair and anyone can repeat
 them. This is step 5a of the [plan](plan.md#5-release-it).
 
-`make bench` will do all of this. **It isn't written yet**, and there are no results to publish.
+`make bench` does all of this: it packs the download for this Mac (`make dist`), builds the timer, makes the
+test files, and writes the table to `build/bench/results.md`. Meld is expected in `/Applications/Meld.app`; another
+place goes in `MELD=...`.
 
 ## What we measure
 
@@ -30,7 +32,8 @@ third of the changed lines are edited, a third are removed, and a third get a ne
 
 - **The programs people get.** Use the build that we publish, and the current version of Meld for Mac.
 - **The same start.** Run the program inside each app directly, with the same files. Both use their default settings
-  and an empty home folder, so your own settings and recent files don't count and don't change.
+  and a home folder of their own, empty when the benchmark starts, so your own settings and recent files don't count
+  and don't change. The untimed first run fills its caches, such as the list of fonts, as it would for anyone.
 - **Take turns.** Open each test once in both programs without timing it. Then do 5 timed rounds, and change which
   program goes first in each round.
 - **Report the median**, with the fastest and the slowest run next to it.
@@ -50,10 +53,12 @@ It is one small program that treats both apps the same way:
 
 1. It starts recording the screen, without the windows that are already open.
 2. It notes the time and starts the app.
-3. It waits until the picture stops changing. Tiny changes, such as a blinking cursor, don't count. While something
-   keeps moving, such as a progress spinner, it goes on waiting.
-4. The time of the last real change is the end.
-5. It saves the last picture in `build/bench`. **Look at these pictures**: each one has to show a finished
+3. It waits until the picture has stopped changing for 3 seconds. A blinking cursor, which only goes back and forth,
+   doesn't count. While something keeps moving, such as a progress spinner, it goes on waiting.
+4. It also waits until the processes have used less than a tenth of one core over those 3 seconds. A program that
+   computes without drawing, with a spinner that has stopped turning, isn't finished: Meld does that with large files.
+5. The time of the last real change of the picture is the end.
+6. It saves the last picture in `build/bench`. **Look at these pictures**: each one has to show a finished
    comparison, or its time means nothing.
 
 Write the timer for this project. Code from a project under another licence may not fit ours, GPL 2 or later.
@@ -61,11 +66,14 @@ Write the timer for this project. Code from a project under another licence may 
 ## Mistakes to avoid
 
 - **Taking a quiet processor as the end.** It is easy to measure, but it doesn't say that anything is on the screen.
+  The timer only uses it to know when to stop waiting.
+- **Taking a still picture as the end.** A program that is busy can stop drawing for many seconds.
 - **Counting only the first process.** Meld starts helper processes that do part of the work and use memory.
 - **Counting shared memory twice.** Add up the physical footprint of the processes, not the `RSS` that `ps` shows.
 - **Leaving processes behind.** Meld's helpers can go on running after Meld is stopped. Stop those that this run
   started, and no others.
-- **Keeping a disturbed run.** If another program's window comes to the front, repeat that run.
+- **Keeping a disturbed run.** If another program's window comes to the front, repeat that run. The timer notices,
+  and the benchmark repeats it up to twice.
 - **Accepting a run without a picture or a time.** Stop with an error, so a wrong number is never published.
 
 ## Publishing the results

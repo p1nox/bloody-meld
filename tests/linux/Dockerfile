@@ -15,6 +15,7 @@ RUN set -e; arch=$(uname -m); cd /tmp \
  && echo "$sum  wgpu.zip" | sha256sum -c - \
  && unzip -q wgpu.zip -d wgpu && cp -r wgpu/include/* /usr/local/include/ && cp wgpu/lib/libwgpu_native.so /usr/local/lib/ && ldconfig \
  && rm -r wgpu wgpu.zip
-RUN curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+COPY blood.sh /tmp/blood.sh
+RUN sh /tmp/blood.sh && rm /tmp/blood.sh
 ENV PATH=/root/.blood/bin:$PATH
 CMD ["sh", "/src/tests/linux/run.sh"]

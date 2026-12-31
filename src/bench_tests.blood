@@ -1,0 +1,71 @@
+namespace meld.chunks
+
+/// A random edit of `base`: lines replaced, removed or added, named after `who` so the sides differ.
+priv fn edited(base: [str], who: str, mut rng: std.rand.Rng) -> Vec<str> {
+    let out: Vec<str> = [l.clone() for l in base]
+    for k in 0..rng.range_u64(1, 5) {
+        let at = rng.below(out.len() + 1)
+        let what = rng.below(3)
+        if what == 0 && at < out.len() {
+            out[at] = "$who $k"
+        } else if what == 1 && at < out.len() {
+            let _ = try out.remove(at)
+        } else {
+            let _ = try out.insert(at, "$who $k")
+        }
+    }
+    out
+}
+
+/// For `make bench`, which sets BLOODY_MELD_BENCH to the file for the counts. How often the automatic merge
+/// gives what `git merge-file` gives in random merges: the same text when Git merges cleanly, and something
+/// left to decide when Git leaves a conflict. `make check` leaves it out.
+@tag("bench")
+test "automatic merges agree with git merge-file" {
+    provide { std.sys.Host } {
+        let .Some(report) = std.sys.Env.var("BLOODY_MELD_BENCH") else { return }
+        let dir = std.path.join(std.sys.temp_dir(), "bloody-meld-bench-${std.sys.Clock.now()}")
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        std.sys.Fs.make_dir_all(dir)?
+        let rng = std.rand.seeded(1)
+        let (clean, clean_same, conflict, conflict_same) = (0u64, 0u64, 0u64, 0u64)
+        let differ: Vec<u64> = []
+        for n in 0..2000u64 {
+            // Code-like: mostly different lines, with the blank lines and braces that repeat in real files.
+            let base: Vec<str> = []
+            for i in 0..rng.range_u64(5, 60) {
+                let r = rng.below(10)
+                base.push(if r == 0 { "" } else if r == 1 { "}" } else { "line $i" })
+            }
+            let ours = edited(base, "ours", mut rng)
+            let theirs = if rng.below(10) == 0 { ours.clone() } else { edited(base, "theirs", mut rng) }
+            std.sys.write_text("$dir/ours", "${std.text.join(ours, "\n")}\n")?
+            std.sys.write_text("$dir/base", "${std.text.join(base, "\n")}\n")?
+            std.sys.write_text("$dir/theirs", "${std.text.join(theirs, "\n")}\n")?
+            let cmd = std.sys.command("git")
+            for a in ["merge-file", "-p", "$dir/ours", "$dir/base", "$dir/theirs"] { std.sys.arg(mut cmd, a) }
+            let run = std.sys.Process.run_status(cmd)?
+            let .Code { code } = run.status else { assert false }
+            assert code < 128
+            let git = std.text.from_utf8_lossy(run.stdout)
+            let mine = merge_all(compare(ours, base, theirs, true, [], diff.Options {}), ours, base, theirs, true)
+            let open = mine.any { l => l.starts_with("(??)") }
+            if code == 0 {
+                clean += 1
+                if !open && "${std.text.join(mine, "\n")}\n" == git { clean_same += 1 } else { differ.push(n) }
+            } else {
+                conflict += 1
+                if open { conflict_same += 1 } else { differ.push(n) }
+            }
+            // The first few that differ are kept next to the report, to look at.
+            if differ.len() <= 5 && differ.contains(n) {
+                let keep = "$report.$n"
+                std.sys.Fs.make_dir_all(keep)?
+                for f in ["ours", "base", "theirs"] { std.sys.write_text("$keep/$f", std.sys.Fs.read_text("$dir/$f")?)? }
+                std.sys.write_text("$keep/git", git)?
+                std.sys.write_text("$keep/bloody-meld", "${std.text.join(mine, "\n")}\n")?
+            }
+        }
+        std.sys.write_text(report, "{\"merges\": 2000, \"same\": ${clean_same + conflict_same}, \"git_clean\": $clean, \"clean_same\": $clean_same, \"git_conflict\": $conflict, \"conflict_same\": $conflict_same, \"differ\": ${std.json.encode(differ)}}\n")?
+    }
+}

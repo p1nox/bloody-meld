@@ -1,0 +1,68 @@
+# Publishes a release when a tag such as v0.0.1 is pushed: one download for each system, a file of checksums,
+# and a link to the source of that version. install.sh downloads from the latest release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in package.blood
+        run: test "${GITHUB_REF_NAME#v}" = "$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)"
+      - run: sh packaging/blood.sh && echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: make check
+      - run: make dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: build/dist/*.tar.gz
+  linux:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make check-linux
+      # On the oldest system we support, so that it starts on the newer ones too.
+      - run: make dist-linux
+      - name: install.sh installs it on the oldest system, and it draws
+        run: |
+          cd build/dist && sha256sum *.tar.gz > SHA256SUMS.txt && cd ../..
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/build/dist:/rel:ro" ubuntu:22.04 sh /src/tests/linux/install-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.runner }}
+          path: build/dist/*.tar.gz
+  publish:
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Publish, not as a pre-release, so that install.sh finds it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Install or update with:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh
+          \`\`\`
+
+          Or download the file for your system below and check it against SHA256SUMS.txt. Each has the program and
+          its licences. Bloody Meld is free software under the GNU GPL, version 2 or later: the source of this
+          version is [here](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}), and in the archives
+          below. What changed: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md).
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Bloody Meld ${GITHUB_REF_NAME#v}" --notes-file notes.md
