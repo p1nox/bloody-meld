@@ -86,4 +86,26 @@ Write the timer for this project. Code from a project under another licence may 
 
 ## Results
 
-Not measured yet.
+Measured on 31 December 2026 on an Apple M2 Pro with 16 GB, macOS 27.3: bloody-meld 0.0.1 (commit cc4a7ad) and Meld for Mac 3.22.3+105. The median of 5 runs, with the fastest and the slowest in brackets.
+
+| Test | Opening, Bloody Meld | Opening, Meld | Memory, Bloody Meld | Memory, Meld |
+|---|---|---|---|---|
+| Small | 0.49 s (0.18 s to 0.56 s) | 5.03 s (4.26 s to 5.29 s) | 65 MB | 105 MB |
+| Rewrite | 0.48 s (0.41 s to 0.53 s) | 5.99 s (5.98 s to 6.12 s) | 73 MB | 136 MB |
+| Large | 0.25 s (0.21 s to 0.50 s) | 24.80 s (21.09 s to 25.61 s) | 76 MB | 188 MB |
+| Folders | 0.70 s (0.69 s to 0.80 s) | 4.60 s (4.52 s to 4.61 s) | 86 MB | 82 MB |
+
+Size: Bloody Meld 5.1 MB, Meld 141 MB.
+
+Merges: in 2,000 random merges, Git merged 1,325 cleanly, and Bloody Meld gave the same text in 1,325 of them. Git left a conflict in 675, and Bloody Meld left something to decide in 185 of them.
+
+Every picture shows a finished comparison. Within each test, every run ended on the same picture. One warm-up run was
+repeated because another window came to the front; no timed run was disturbed.
+
+- **Where Meld does as well:** in the folder test it uses about as much memory, 82 MB against 86 MB.
+- **The windows open at different sizes:** Bloody Meld at about 1,280 × 820 points, Meld at about 1,100 × 375,
+  as measured in the pictures. Bloody Meld draws about three times as many lines.
+- **Below about half a second,** the times of Bloody Meld vary more than they differ between tests. That's why the
+  large file can look faster than the small one.
+- **The merges that differ:** where Git leaves a conflict and Bloody Meld doesn't, the two sides changed neighbouring
+  lines. Git calls that a conflict; Meld, and so Bloody Meld, takes both changes. Five of these were checked by hand.

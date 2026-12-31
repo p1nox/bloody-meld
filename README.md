@@ -67,6 +67,22 @@ You can also download a release from the [releases page](https://github.com/p1no
 
 To test any of this without risking your own work, you or your agent can [practise on a sample](#practise-on-a-sample).
 
+## Benchmarks
+
+Against Meld for Mac 3.22.3, on an Apple M2 Pro with 16 GB, from starting the program to a finished comparison on
+the screen. The median of 5 runs:
+
+| Test | Bloody Meld | Meld | Memory, Bloody Meld | Memory, Meld |
+|---|---|---|---|---|
+| Small file, 1,000 lines | 0.49 s | 5.03 s | 65 MB | 105 MB |
+| Rewrite, 20,000 lines, 40% changed | 0.48 s | 5.99 s | 73 MB | 136 MB |
+| Large file, 100,000 lines | 0.25 s | 24.80 s | 76 MB | 188 MB |
+| Folders, 5,000 files | 0.70 s | 4.60 s | 86 MB | 82 MB |
+
+The app is 5.1 MB, against Meld's 141 MB. In 2,000 random merges, wherever Git merged cleanly, Bloody Meld gave
+the same result. The [benchmark guide](docs/benchmarks.md#results) has how it was measured, the fastest and slowest
+runs, and what to keep in mind. Run it yourself with `make bench`.
+
 ## Traditional usage
 
 ### Files, folders and pictures

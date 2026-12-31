@@ -10,7 +10,7 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
 | [4. Documentation](#4-documentation) | Done | Nothing |
-| [5. Release it](#5-release-it) | Mostly done | A full benchmark run (5a), and settings on GitHub that need the owner |
+| [5. Release it](#5-release-it) | Done | Settings on GitHub that need the owner |
 | [6. A website](#6-a-website) | Not started | Needs step 5 |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
@@ -228,10 +228,10 @@ With step 5 came [how to install it](../README.md#install) with one command, and
 
 ## 5. Release it
 
-**5a. Measure it against Meld.** `make bench` is written: it packs the download, times both programs with a timer
-written for this project, and writes the table for the [guide](benchmarks.md#results) and the README. Left: a full
-run with the screen unlocked and nobody using the Mac, a look at its pictures, and the results in the guide and the
-README.
+**5a. Measure it against Meld.** Done: `make bench` packs the download, times both programs with a timer written
+for this project, and writes the table. The results of 31 December 2026 are in the [guide](benchmarks.md#results)
+and the [README](../README.md#benchmarks). Measure the published build again before announcing it, if anything
+changed since.
 
 On the way, the timer learnt two things: Meld can stop drawing for many seconds while it computes, so a still
 picture isn't the end until the processes are idle too, and a fresh home folder on every run makes Meld rebuild its
