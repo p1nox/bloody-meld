@@ -229,7 +229,7 @@ With step 5 came [how to install it](../README.md#install) with one command, and
 ## 5. Release it
 
 **5a. Measure it against Meld.** Done: `make bench` packs the download, times both programs with a timer written
-for this project, and writes the table. The [results](benchmarks.md#results) are in the guide and the README.
+for this project, and writes the table for the [guide](benchmarks.md#results) and the README.
 Measure the published build again before announcing it, if anything changed since.
 
 On the way, the timer learnt two things: Meld can stop drawing for many seconds while it computes, so a still
