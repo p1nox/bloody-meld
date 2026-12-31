@@ -12,7 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: The tag is the version in package.blood
-        run: test "${GITHUB_REF_NAME#v}" = "$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)"
+        run: |
+          test "${GITHUB_REF_NAME#v}" = "$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)"
       - run: sh packaging/blood.sh && echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: make check
       - run: make dist
