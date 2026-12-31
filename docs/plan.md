@@ -10,8 +10,8 @@ Written 29 December 2026, for version 0.0.1, an alpha. The steps are in the orde
 | [2. Help agents resolve conflicts](#2-help-agents-resolve-conflicts) | Commands done and measured | Review in the window (2f). `resolve` (2e) and an MCP server (2g) wait for a harder test |
 | [3. Close the gaps in the tests](#3-close-the-gaps-in-the-tests) | Done | Nothing. Run the script that breaks the code before each release |
 | [4. Documentation](#4-documentation) | Done | Nothing |
-| [5. Release it](#5-release-it) | Done | Settings on GitHub that need the owner |
-| [6. A website](#6-a-website) | Not started | Needs step 5 |
+| [5. Release it](#5-release-it) | Done | Nothing. Run the benchmark again before announcing it |
+| [6. A website](#6-a-website) | Not started | Everything; step 5 is done, so it can start |
 | [7. Windows](#7-windows) | Not started | A real Windows machine to try it on |
 
 ## Where we are
@@ -254,8 +254,8 @@ The review still didn't cover most of the window code, or Blood's libraries.
   in the README. Blood has no build for Intel Macs, so those aren't tested.
 - Done: a [changelog](../CHANGELOG.md), a form for reporting bugs, and a [security page](../SECURITY.md).
 - Done: the README shows a conflict being resolved, recorded in the Linux container with `make animation`.
-- Left, in GitHub's settings, which need the owner: a description, topics, the preview image for shared links
-  (`docs/images/social-preview.png`, 1280 × 640), and turning on private vulnerability reporting, which the security page points to.
+- Done: a description, topics, a preview image for shared links
+  (`docs/images/social-preview.png`), and private vulnerability reporting, which the security page points to.
 
 **5d. Publish the builds.** Done: pushing a tag such as `v0.0.1` runs the [release
 workflow](../.github/workflows/release.yml). It tests again, builds a download for macOS on Apple silicon, Linux on ARM
